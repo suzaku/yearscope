@@ -1,7 +1,24 @@
 [project]
 name = "yearly-review"
 version = "0.1.0"
-description = "Add your description here"
+description = "Summarize daily notes of a specified year, grouped by month"
 readme = "README.md"
 requires-python = ">=3.14"
 dependencies = []
+
+[project.scripts]
+yearly-review = "yearly_review.cli:main"
+
+[dependency-groups]
+dev = [
+    "pyfakefs>=6.3.2",
+    "pytest>=9.2.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
