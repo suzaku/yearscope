@@ -1635,6 +1635,7 @@ name = "yearly-review"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "click" },
     { name = "httpx", extra = ["socks"] },
     { name = "litellm" },
 ]
@@ -1647,6 +1648,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "click", specifier = ">=8.5.1" },
     { name = "httpx", extras = ["socks"], specifier = ">=0.29.0" },
     { name = "litellm", specifier = ">=1.114.1" },
 ]

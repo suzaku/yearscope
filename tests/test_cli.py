@@ -508,10 +508,13 @@ class TestMain:
         assert code == 2
         assert "not a folder" in capsys.readouterr().err
 
-    def test_rejects_year_out_of_range(self) -> None:
-        with pytest.raises(SystemExit) as exc:
-            main(["10000", "/notes"])
-        assert exc.value.code == 2
+    def test_rejects_year_out_of_range(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        code = main(["10000", "/notes"])
+
+        assert code == 2
+        assert "10000 is not in the range 1<=x<=9999" in capsys.readouterr().err
 
     def test_reuses_cached_monthly_summaries(
         self,

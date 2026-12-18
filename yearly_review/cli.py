@@ -1,6 +1,5 @@
 """Command-line interface for a year review of daily notes."""
 
-import argparse
 import calendar
 from collections.abc import Mapping, Sequence
 from functools import partial
@@ -9,6 +8,8 @@ import os
 from pathlib import Path
 import sys
 from typing import Any
+
+import click
 
 from yearly_review.cache import (
     MonthSummaryCache,
@@ -28,65 +29,134 @@ from yearly_review.summarize import (
     summarize_month,
 )
 
+_PATH = click.Path(path_type=Path, readable=False)
 
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        prog="yearly-review",
-        description="Summarize daily notes of a specified year, then draft a year review.",
-        epilog=(
-            "Daily note files are named like 2026-01-03_Sat.md. "
-            "Each month is summarized with LiteLLM (thinking disabled by default) "
-            "and written as soon as it is done, so a run can be stopped after the "
-            "first few months. Monthly summaries are cached as local files, versioned "
-            "by the checksum of the month-summary prompt, so editing the year-review "
-            "prompt does not rerun them. When every month is summarized, those "
-            "summaries are turned into a year review."
-        ),
+
+@click.command(
+    name="yearly-review",
+    context_settings={"help_option_names": ["-h", "--help"]},
+    epilog=(
+        "Daily note files are named like 2026-01-03_Sat.md. "
+        "Each month is summarized with LiteLLM (thinking disabled by default) "
+        "and written as soon as it is done, so a run can be stopped after the "
+        "first few months. Monthly summaries are cached as local files, versioned "
+        "by the checksum of the month-summary prompt, so editing the year-review "
+        "prompt does not rerun them. When every month is summarized, those "
+        "summaries are turned into a year review."
+    ),
+)
+@click.argument(
+    "year",
+    type=click.IntRange(1, 9999),
+    help="Year to review, matching the YYYY prefix of note filenames",
+)
+@click.argument(
+    "folder",
+    type=_PATH,
+    help="Folder that contains the daily notes",
+)
+@click.option(
+    "--model",
+    help=(
+        "LiteLLM model id, such as openai/gpt-4o-mini or ollama/qwen3:8b. "
+        "Defaults to the YEARLY_REVIEW_MODEL environment variable"
+    ),
+)
+@click.option(
+    "--param",
+    "params",
+    multiple=True,
+    metavar="KEY=VALUE",
+    help=(
+        "Session request parameter passed to LiteLLM (VALUE is parsed as JSON "
+        "when valid, e.g. reasoning_effort=none or 'extra_body={\"think\": false}'). "
+        "Overrides YEARLY_REVIEW_MODEL_PARAMS and may be repeated"
+    ),
+)
+@click.option(
+    "-o",
+    "--output",
+    type=_PATH,
+    help="Write the summaries and year review to this file instead of stdout",
+)
+@click.option(
+    "--clear-cache",
+    is_flag=True,
+    help=(
+        "Empty the monthly summary cache before running, forcing monthly "
+        "summaries to be regenerated"
+    ),
+)
+def cli(
+    year: int,
+    folder: Path,
+    model: str | None,
+    params: tuple[str, ...],
+    output: Path | None,
+    clear_cache: bool,
+) -> int:
+    """Summarize daily notes of a specified year, then draft a year review."""
+    try:
+        request_params = resolve_request_params(params)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    if not folder.exists():
+        print(f"error: folder not found: {folder}", file=sys.stderr)
+        return 2
+    if not folder.is_dir():
+        print(f"error: not a folder: {folder}", file=sys.stderr)
+        return 2
+
+    cache_dir = default_cache_dir()
+    if clear_cache:
+        try:
+            clear_month_summary_cache(cache_dir)
+        except OSError as exc:
+            print(f"error: could not clear summary cache: {exc}", file=sys.stderr)
+            return 1
+        print(
+            f"Cleared monthly summary cache ({cache_dir})",
+            file=sys.stderr,
+            flush=True,
+        )
+
+    names = list_daily_note_names(folder, year)
+    groups = group_daily_note_names(names, year)
+    if not groups:
+        return 0
+
+    cache = MonthSummaryCache(cache_dir, month_summary_prompt_checksum())
+    try:
+        code, summaries = _summarize_months_stream(
+            year,
+            folder,
+            groups,
+            model,
+            request_params,
+            output,
+            cache,
+        )
+    except KeyboardInterrupt:
+        return 130  # 128 + SIGINT
+    except OSError as exc:
+        target = output if output is not None else "stdout"
+        print(f"error: could not write {target}: {exc}", file=sys.stderr)
+        return 1
+
+    if code != 0 or not summaries:
+        return code
+
+    if output is not None:
+        print(f"Wrote {output}", file=sys.stderr)
+
+    noun = "daily note" if len(names) == 1 else "daily notes"
+    print(
+        f"Collected {len(names)} {noun} for {year} from {folder}",
+        file=sys.stderr,
     )
-    parser.add_argument(
-        "year",
-        type=int,
-        help="Year to review, matching the YYYY prefix of note filenames",
-    )
-    parser.add_argument(
-        "folder",
-        type=Path,
-        help="Folder that contains the daily notes",
-    )
-    parser.add_argument(
-        "--model",
-        help=(
-            "LiteLLM model id, such as openai/gpt-4o-mini or ollama/qwen3:8b. "
-            "Defaults to the YEARLY_REVIEW_MODEL environment variable"
-        ),
-    )
-    parser.add_argument(
-        "--param",
-        dest="params",
-        action="append",
-        default=[],
-        metavar="KEY=VALUE",
-        help=(
-            "Session request parameter passed to LiteLLM (VALUE is parsed as JSON "
-            "when valid, e.g. reasoning_effort=none or 'extra_body={\"think\": false}'). "
-            "Overrides YEARLY_REVIEW_MODEL_PARAMS and may be repeated"
-        ),
-    )
-    parser.add_argument(
-        "-o",
-        "--output",
-        type=Path,
-        help="Write the summaries and year review to this file instead of stdout",
-    )
-    parser.add_argument(
-        "--clear-cache",
-        action="store_true",
-        help=(
-            "Empty the monthly summary cache before running, forcing monthly "
-            "summaries to be regenerated"
-        ),
-    )
-    return parser
+    return 0
 
 
 def resolve_model(flag: str | None) -> str | None:
@@ -268,73 +338,12 @@ def _summarize_months_stream(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = build_parser()
-    args = parser.parse_args(argv)
-    if not 1 <= args.year <= 9999:
-        parser.error("year must be between 1 and 9999")
-
+    """Parse arguments and run the command, returning its exit code."""
     try:
-        request_params = resolve_request_params(args.params)
-    except ValueError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 2
-
-    folder: Path = args.folder
-    if not folder.exists():
-        print(f"error: folder not found: {folder}", file=sys.stderr)
-        return 2
-    if not folder.is_dir():
-        print(f"error: not a folder: {folder}", file=sys.stderr)
-        return 2
-
-    cache_dir = default_cache_dir()
-    if args.clear_cache:
-        try:
-            clear_month_summary_cache(cache_dir)
-        except OSError as exc:
-            print(f"error: could not clear summary cache: {exc}", file=sys.stderr)
-            return 1
-        print(
-            f"Cleared monthly summary cache ({cache_dir})",
-            file=sys.stderr,
-            flush=True,
-        )
-
-    names = list_daily_note_names(folder, args.year)
-    groups = group_daily_note_names(names, args.year)
-    if not groups:
-        return 0
-
-    cache = MonthSummaryCache(cache_dir, month_summary_prompt_checksum())
-    try:
-        code, summaries = _summarize_months_stream(
-            args.year,
-            folder,
-            groups,
-            args.model,
-            request_params,
-            args.output,
-            cache,
-        )
-    except KeyboardInterrupt:
-        return 130  # 128 + SIGINT
-    except OSError as exc:
-        target = args.output if args.output is not None else "stdout"
-        print(f"error: could not write {target}: {exc}", file=sys.stderr)
-        return 1
-
-    if code != 0 or not summaries:
-        return code
-
-    if args.output is not None:
-        print(f"Wrote {args.output}", file=sys.stderr)
-
-    noun = "daily note" if len(names) == 1 else "daily notes"
-    print(
-        f"Collected {len(names)} {noun} for {args.year} from {folder}",
-        file=sys.stderr,
-    )
-    return 0
+        return cli(argv, prog_name="yearly-review", standalone_mode=False)
+    except click.ClickException as exc:
+        exc.show()
+        return exc.exit_code
 
 
 if __name__ == "__main__":

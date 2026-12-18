@@ -5,6 +5,7 @@ description = "Summarize each month of daily notes and draft a year review"
 readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
+    "click>=8.5.1",
     "httpx[socks]>=0.29.0",
     "litellm>=1.114.1",
 ]
