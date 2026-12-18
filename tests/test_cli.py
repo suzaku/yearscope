@@ -1,82 +1,549 @@
 from pathlib import Path
 
 import pytest
+from pyfakefs.fake_filesystem import FakeFilesystem
 
-from yearly_review.cli import main
+from yearly_review.cli import main, resolve_request_params
+
+
+class _FakeSummarizer:
+    def __init__(self) -> None:
+        self.calls: list[dict[str, object]] = []
+
+    def __call__(self, *, year: int, month: str, notes: str) -> str:
+        self.calls.append({"year": year, "month": month, "notes": notes})
+        return f"summary of {month}"
+
+
+class _FakeReviewer:
+    def __init__(self) -> None:
+        self.calls: list[dict[str, object]] = []
+
+    def __call__(self, *, year: int, summaries: str) -> str:
+        self.calls.append({"year": year, "summaries": summaries})
+        return f"review of {year}"
 
 
 class TestMain:
-    def test_writes_month_counts(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-        folder = tmp_path / "notes"
-        folder.mkdir()
-        (folder / "2026-01-03_Sat.md").write_text("hello world", encoding="utf-8")
-        (folder / "2026-01-04_Sun.md").write_text("more words", encoding="utf-8")
-        (folder / "2026-03-01_Sun.md").write_text("march note", encoding="utf-8")
-        (folder / "2025-12-31_Wed.md").write_text("last year", encoding="utf-8")
-        output = tmp_path / "review.md"
+    def test_writes_month_summaries(
+        self,
+        fs: FakeFilesystem,
+        capsys: pytest.CaptureFixture[str],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        folder = Path("/notes")
+        fs.create_file(folder / "2026-01-03_Sat.md", contents="shipped the draft", encoding="utf-8")
+        fs.create_file(folder / "2026-01-04_Sun.md", contents="rested", encoding="utf-8")
+        fs.create_file(folder / "2026-03-01_Sun.md", contents="started the garden", encoding="utf-8")
+        fs.create_file(folder / "2025-12-31_Wed.md", contents="last year", encoding="utf-8")
+        fs.create_dir("/out")
+        output = Path("/out/review.md")
+        fake = _FakeSummarizer()
+        reviewer = _FakeReviewer()
+        monkeypatch.setattr("yearly_review.cli.MonthSummarizer", lambda lm: fake)
+        monkeypatch.setattr("yearly_review.cli.YearReviewer", lambda lm: reviewer)
 
-        code = main(["2026", str(folder), "-o", str(output)])
+        code = main(["2026", str(folder), "--model", "openai/gpt-4o-mini", "-o", str(output)])
 
         assert code == 0
         text = output.read_text(encoding="utf-8")
         assert text == (
-            "# 2026 daily notes\n"
+            "# 2026 monthly summaries\n"
             "\n"
             "## January\n"
-            "2 notes\n"
+            "summary of January\n"
             "\n"
             "## March\n"
-            "1 note\n"
+            "summary of March\n"
+            "\n"
+            "# 2026 year review\n"
+            "\n"
+            "review of 2026\n"
         )
-        assert "hello" not in text
-        assert "last year" not in text
+        assert "shipped the draft" not in text
+        assert [call["month"] for call in fake.calls] == ["January", "March"]
+        assert "shipped the draft" in str(fake.calls[0]["notes"])
+        assert "rested" in str(fake.calls[0]["notes"])
+        assert "started the garden" in str(fake.calls[1]["notes"])
+        assert "last year" not in str(fake.calls)
+        assert reviewer.calls == [
+            {
+                "year": 2026,
+                "summaries": (
+                    "## January\n"
+                    "summary of January\n"
+                    "\n"
+                    "## March\n"
+                    "summary of March"
+                ),
+            }
+        ]
+        assert "shipped the draft" not in str(reviewer.calls)
         captured = capsys.readouterr()
+        assert "Summarizing January (2 notes)..." in captured.err
+        assert "Summarizing March (1 note)..." in captured.err
+        assert "Reviewing 2026 (2 monthly summaries)..." in captured.err
         assert "Collected 3 daily notes for 2026" in captured.err
         assert f"Wrote {output}" in captured.err
 
-    def test_prints_summary_to_stdout(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    def test_writes_each_month_to_the_output_file_before_the_next(
+        self,
+        fs: FakeFilesystem,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        (tmp_path / "2026-01-03_Sat.md").write_text("hello", encoding="utf-8")
+        fs.create_file("/notes/2026-01-03_Sat.md", contents="hello", encoding="utf-8")
+        fs.create_file("/notes/2026-02-01_Sun.md", contents="more", encoding="utf-8")
+        fs.create_dir("/out")
+        output = Path("/out/review.md")
+        snapshots: list[str] = []
 
-        code = main(["2026", str(tmp_path)])
+        class Recording(_FakeSummarizer):
+            def __call__(self, *, year: int, month: str, notes: str) -> str:
+                snapshots.append(output.read_text(encoding="utf-8") if output.exists() else "")
+                return super().__call__(year=year, month=month, notes=notes)
+
+        monkeypatch.setattr("yearly_review.cli.MonthSummarizer", lambda lm: Recording())
+        monkeypatch.setattr("yearly_review.cli.YearReviewer", lambda lm: _FakeReviewer())
+
+        code = main(["2026", "/notes", "--model", "openai/gpt-4o-mini", "-o", str(output)])
+
+        assert code == 0
+        assert snapshots[0] == ""
+        assert snapshots[1] == (
+            "# 2026 monthly summaries\n"
+            "\n"
+            "## January\n"
+            "summary of January\n"
+        )
+        assert "year review" not in snapshots[1]
+        text = output.read_text(encoding="utf-8")
+        assert "## February\nsummary of February\n" in text
+        assert "# 2026 year review\n" in text
+
+    def test_reads_each_month_only_when_ready_to_summarize(
+        self,
+        fs: FakeFilesystem,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from yearly_review import notes as notes_module
+
+        fs.create_file("/notes/2026-01-03_Sat.md", contents="hello", encoding="utf-8")
+        fs.create_file("/notes/2026-02-01_Sun.md", contents="more", encoding="utf-8")
+        read_batches: list[list[str]] = []
+        seen_at_summarize: list[list[list[str]]] = []
+        original_read = notes_module.read_daily_notes
+
+        def spy_read(folder: Path | str, names: list[str]) -> list[tuple[str, str]]:
+            read_batches.append(list(names))
+            return original_read(folder, names)
+
+        class Recording(_FakeSummarizer):
+            def __call__(self, *, year: int, month: str, notes: str) -> str:
+                seen_at_summarize.append([list(batch) for batch in read_batches])
+                return super().__call__(year=year, month=month, notes=notes)
+
+        monkeypatch.setattr("yearly_review.summarize.read_daily_notes", spy_read)
+        monkeypatch.setattr("yearly_review.cli.MonthSummarizer", lambda lm: Recording())
+        monkeypatch.setattr("yearly_review.cli.YearReviewer", lambda lm: _FakeReviewer())
+
+        code = main(["2026", "/notes", "--model", "openai/gpt-4o-mini"])
+
+        assert code == 0
+        assert seen_at_summarize == [
+            [["2026-01-03_Sat.md"]],
+            [["2026-01-03_Sat.md"], ["2026-02-01_Sun.md"]],
+        ]
+
+    def test_keeps_finished_months_when_interrupted(
+        self,
+        fs: FakeFilesystem,
+        capsys: pytest.CaptureFixture[str],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        fs.create_file("/notes/2026-01-03_Sat.md", contents="hello", encoding="utf-8")
+        fs.create_file("/notes/2026-02-01_Sun.md", contents="more", encoding="utf-8")
+
+        class StopAfterFirst:
+            def __init__(self) -> None:
+                self.calls = 0
+
+            def __call__(self, *, year: int, month: str, notes: str) -> str:
+                self.calls += 1
+                if self.calls > 1:
+                    raise KeyboardInterrupt
+                return f"summary of {month}"
+
+        monkeypatch.setattr("yearly_review.cli.MonthSummarizer", lambda lm: StopAfterFirst())
+
+        code = main(["2026", "/notes", "--model", "openai/gpt-4o-mini"])
+
+        assert code == 130
+        captured = capsys.readouterr()
+        assert captured.out == (
+            "# 2026 monthly summaries\n"
+            "\n"
+            "## January\n"
+            "summary of January\n"
+        )
+        assert "February" not in captured.out
+        assert "year review" not in captured.out
+        assert "Collected" not in captured.err
+
+    def test_reviews_only_after_every_month_is_written(
+        self,
+        fs: FakeFilesystem,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        fs.create_file(
+            "/notes/2026-01-03_Sat.md", contents="shipped the draft", encoding="utf-8"
+        )
+        fs.create_file(
+            "/notes/2026-03-01_Sun.md", contents="started the garden", encoding="utf-8"
+        )
+        fs.create_dir("/out")
+        output = Path("/out/review.md")
+        seen: list[str] = []
+
+        class Recording:
+            def __call__(self, *, year: int, summaries: str) -> str:
+                seen.append(output.read_text(encoding="utf-8"))
+                seen.append(summaries)
+                return "the year in review"
+
+        monkeypatch.setattr("yearly_review.cli.MonthSummarizer", lambda lm: _FakeSummarizer())
+        monkeypatch.setattr("yearly_review.cli.YearReviewer", lambda lm: Recording())
+
+        code = main(["2026", "/notes", "--model", "openai/gpt-4o-mini", "-o", str(output)])
+
+        assert code == 0
+        assert seen[0] == (
+            "# 2026 monthly summaries\n"
+            "\n"
+            "## January\n"
+            "summary of January\n"
+            "\n"
+            "## March\n"
+            "summary of March\n"
+        )
+        assert seen[1] == (
+            "## January\n"
+            "summary of January\n"
+            "\n"
+            "## March\n"
+            "summary of March"
+        )
+        assert "shipped the draft" not in seen[1]
+        assert "started the garden" not in seen[1]
+        assert output.read_text(encoding="utf-8") == (
+            seen[0] + "\n# 2026 year review\n\nthe year in review\n"
+        )
+
+    def test_keeps_monthly_summaries_when_the_year_review_is_interrupted(
+        self,
+        fs: FakeFilesystem,
+        capsys: pytest.CaptureFixture[str],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        fs.create_file("/notes/2026-01-03_Sat.md", contents="hello", encoding="utf-8")
+        fs.create_file("/notes/2026-02-01_Sun.md", contents="more", encoding="utf-8")
+
+        class StopReview:
+            def __call__(self, *, year: int, summaries: str) -> str:
+                raise KeyboardInterrupt
+
+        monkeypatch.setattr("yearly_review.cli.MonthSummarizer", lambda lm: _FakeSummarizer())
+        monkeypatch.setattr("yearly_review.cli.YearReviewer", lambda lm: StopReview())
+
+        code = main(["2026", "/notes", "--model", "openai/gpt-4o-mini"])
+
+        assert code == 130
+        captured = capsys.readouterr()
+        assert captured.out == (
+            "# 2026 monthly summaries\n"
+            "\n"
+            "## January\n"
+            "summary of January\n"
+            "\n"
+            "## February\n"
+            "summary of February\n"
+        )
+        assert "year review" not in captured.out
+        assert "Reviewing 2026 (2 monthly summaries)..." in captured.err
+        assert "Collected" not in captured.err
+
+    def test_reports_year_review_failure(
+        self,
+        fs: FakeFilesystem,
+        capsys: pytest.CaptureFixture[str],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        fs.create_file("/notes/2026-01-03_Sat.md", contents="hello", encoding="utf-8")
+
+        class Boom:
+            def __call__(self, *, year: int, summaries: str) -> str:
+                raise RuntimeError("network down")
+
+        monkeypatch.setattr("yearly_review.cli.MonthSummarizer", lambda lm: _FakeSummarizer())
+        monkeypatch.setattr("yearly_review.cli.YearReviewer", lambda lm: Boom())
+
+        code = main(["2026", "/notes", "--model", "openai/gpt-4o-mini"])
+
+        assert code == 1
+        captured = capsys.readouterr()
+        assert "could not review the year: network down" in captured.err
+        assert "could not summarize notes" not in captured.err
+        assert "## January\nsummary of January\n" in captured.out
+        assert "year review" not in captured.out
+
+    def test_prints_summaries_to_stdout(
+        self,
+        fs: FakeFilesystem,
+        capsys: pytest.CaptureFixture[str],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        fs.create_file("/notes/2026-01-03_Sat.md", contents="hello", encoding="utf-8")
+        monkeypatch.setattr("yearly_review.cli.MonthSummarizer", lambda lm: _FakeSummarizer())
+        monkeypatch.setattr("yearly_review.cli.YearReviewer", lambda lm: _FakeReviewer())
+
+        code = main(["2026", "/notes", "--model", "openai/gpt-4o-mini"])
 
         assert code == 0
         captured = capsys.readouterr()
-        assert "## January\n1 note\n" in captured.out
+        assert "## January\nsummary of January\n" in captured.out
+        assert "# 2026 year review\n\nreview of 2026\n" in captured.out
         assert "hello" not in captured.out
+        assert "Reviewing 2026 (1 monthly summary)..." in captured.err
         assert "Collected 1 daily note for 2026" in captured.err
 
-    def test_reports_when_no_notes(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    def test_uses_model_from_the_environment(
+        self,
+        fs: FakeFilesystem,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        code = main(["2026", str(tmp_path)])
+        fs.create_file("/notes/2026-01-03_Sat.md", contents="hello", encoding="utf-8")
+        seen: list[str] = []
+        monkeypatch.delenv("YEARLY_REVIEW_MODEL", raising=False)
+        monkeypatch.setenv("YEARLY_REVIEW_MODEL", "openai/from-env")
+        monkeypatch.setattr(
+            "yearly_review.cli.open_language_model",
+            lambda model, params=None: seen.append(model) or object(),
+        )
+        monkeypatch.setattr("yearly_review.cli.MonthSummarizer", lambda lm: _FakeSummarizer())
+        monkeypatch.setattr("yearly_review.cli.YearReviewer", lambda lm: _FakeReviewer())
+
+        code = main(["2026", "/notes"])
+
+        assert code == 0
+        assert seen == ["openai/from-env"]
+
+    def test_model_flag_overrides_environment(
+        self,
+        fs: FakeFilesystem,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        fs.create_file("/notes/2026-01-03_Sat.md", contents="hello", encoding="utf-8")
+        seen: list[str] = []
+        monkeypatch.setenv("YEARLY_REVIEW_MODEL", "openai/from-env")
+        monkeypatch.setattr(
+            "yearly_review.cli.open_language_model",
+            lambda model, params=None: seen.append(model) or object(),
+        )
+        monkeypatch.setattr("yearly_review.cli.MonthSummarizer", lambda lm: _FakeSummarizer())
+        monkeypatch.setattr("yearly_review.cli.YearReviewer", lambda lm: _FakeReviewer())
+
+        code = main(["2026", "/notes", "--model", "openai/from-flag"])
+
+        assert code == 0
+        assert seen == ["openai/from-flag"]
+
+    def test_passes_session_params_to_language_model(
+        self,
+        fs: FakeFilesystem,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        fs.create_file("/notes/2026-01-03_Sat.md", contents="hello", encoding="utf-8")
+        seen: list[tuple[str, object]] = []
+        monkeypatch.setenv("YEARLY_REVIEW_MODEL_PARAMS", '{"temperature": 0.5}')
+        monkeypatch.setattr(
+            "yearly_review.cli.open_language_model",
+            lambda model, params=None: seen.append((model, params)) or object(),
+        )
+        monkeypatch.setattr("yearly_review.cli.MonthSummarizer", lambda lm: _FakeSummarizer())
+        monkeypatch.setattr("yearly_review.cli.YearReviewer", lambda lm: _FakeReviewer())
+
+        code = main(
+            [
+                "2026",
+                "/notes",
+                "--model",
+                "ollama/qwen3:8b",
+                "--param",
+                "temperature=0.2",
+                "--param",
+                'extra_body={"think": false}',
+            ]
+        )
+
+        assert code == 0
+        assert seen == [
+            (
+                "ollama/qwen3:8b",
+                {"temperature": 0.2, "extra_body": {"think": False}},
+            )
+        ]
+
+    def test_rejects_invalid_param_flag(
+        self,
+        fs: FakeFilesystem,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        fs.create_dir("/notes")
+
+        code = main(["2026", "/notes", "--param", "bad"])
+
+        assert code == 2
+        assert "expected KEY=VALUE" in capsys.readouterr().err
+
+    def test_requires_a_model_when_notes_have_text(
+        self,
+        fs: FakeFilesystem,
+        capsys: pytest.CaptureFixture[str],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        fs.create_file("/notes/2026-01-03_Sat.md", contents="hello", encoding="utf-8")
+        monkeypatch.delenv("YEARLY_REVIEW_MODEL", raising=False)
+
+        code = main(["2026", "/notes"])
+
+        assert code == 2
+        assert "YEARLY_REVIEW_MODEL" in capsys.readouterr().err
+
+    def test_does_nothing_when_notes_are_blank(
+        self,
+        fs: FakeFilesystem,
+        capsys: pytest.CaptureFixture[str],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        fs.create_file("/notes/2026-01-03_Sat.md", contents=" \n", encoding="utf-8")
+        output = Path("/out/review.md")
+        monkeypatch.delenv("YEARLY_REVIEW_MODEL", raising=False)
+
+        def fail() -> None:
+            raise AssertionError("model should not be built")
+
+        monkeypatch.setattr("yearly_review.cli.MonthSummarizer", fail)
+        monkeypatch.setattr("yearly_review.cli.YearReviewer", fail)
+
+        code = main(["2026", "/notes", "-o", str(output)])
+
+        assert code == 0
+        assert not output.exists()
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert captured.err == ""
+
+    def test_does_nothing_when_there_are_no_notes(
+        self, fs: FakeFilesystem, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        fs.create_dir("/notes")
+
+        code = main(["2026", "/notes"])
 
         assert code == 0
         captured = capsys.readouterr()
-        assert "_No daily notes found._" in captured.out
-        assert "Collected 0 daily notes for 2026" in captured.err
+        assert captured.out == ""
+        assert captured.err == ""
 
-    def test_missing_folder(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-        missing = tmp_path / "missing"
+    def test_reports_model_failure(
+        self,
+        fs: FakeFilesystem,
+        capsys: pytest.CaptureFixture[str],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        fs.create_file("/notes/2026-01-03_Sat.md", contents="hello", encoding="utf-8")
 
-        code = main(["2026", str(missing)])
+        class Boom:
+            def __call__(self, *, year: int, month: str, notes: str) -> str:
+                raise RuntimeError("network down")
+
+        monkeypatch.setattr("yearly_review.cli.MonthSummarizer", lambda lm: Boom())
+
+        code = main(["2026", "/notes", "--model", "openai/gpt-4o-mini"])
+
+        assert code == 1
+        assert "could not summarize notes: network down" in capsys.readouterr().err
+
+    def test_rejects_non_utf8_notes(
+        self, fs: FakeFilesystem, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        fs.create_file("/notes/2026-01-03_Sat.md", contents=b"\xff")
+
+        code = main(["2026", "/notes", "--model", "openai/gpt-4o-mini"])
+
+        assert code == 1
+        assert "not valid UTF-8" in capsys.readouterr().err
+
+    def test_missing_folder(self, fs: FakeFilesystem, capsys: pytest.CaptureFixture[str]) -> None:
+        code = main(["2026", "/notes/missing"])
 
         assert code == 2
-        assert f"folder not found: {missing}" in capsys.readouterr().err
+        assert "folder not found: /notes/missing" in capsys.readouterr().err
 
     def test_rejects_file_as_folder(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+        self, fs: FakeFilesystem, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        notes = tmp_path / "notes.md"
-        notes.write_text("x", encoding="utf-8")
+        fs.create_file("/notes.md", contents="x", encoding="utf-8")
 
-        code = main(["2026", str(notes)])
+        code = main(["2026", "/notes.md"])
 
         assert code == 2
         assert "not a folder" in capsys.readouterr().err
 
-    def test_rejects_year_out_of_range(self, tmp_path: Path) -> None:
+    def test_rejects_year_out_of_range(self) -> None:
         with pytest.raises(SystemExit) as exc:
-            main(["10000", str(tmp_path)])
+            main(["10000", "/notes"])
         assert exc.value.code == 2
+
+
+class TestResolveRequestParams:
+    def test_parses_cli_json_and_string_values(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("YEARLY_REVIEW_MODEL_PARAMS", raising=False)
+        params = resolve_request_params(
+            [
+                "reasoning_effort=none",
+                "temperature=0.2",
+                'extra_body={"think": false}',
+            ]
+        )
+        assert params == {
+            "reasoning_effort": "none",
+            "temperature": 0.2,
+            "extra_body": {"think": False},
+        }
+
+    def test_overrides_env_json_with_cli_params(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv(
+            "YEARLY_REVIEW_MODEL_PARAMS",
+            '{"temperature": 0.7, "max_tokens": 500}',
+        )
+        params = resolve_request_params(["temperature=0.1"])
+        assert params == {"temperature": 0.1, "max_tokens": 500}
+
+    def test_rejects_invalid_env_json(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("YEARLY_REVIEW_MODEL_PARAMS", "{bad")
+        with pytest.raises(ValueError, match="YEARLY_REVIEW_MODEL_PARAMS"):
+            resolve_request_params([])
+
+    def test_rejects_non_object_env_json(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("YEARLY_REVIEW_MODEL_PARAMS", "[1, 2]")
+        with pytest.raises(ValueError, match="must be a JSON object"):
+            resolve_request_params([])
+
+    def test_rejects_invalid_param_syntax(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.delenv("YEARLY_REVIEW_MODEL_PARAMS", raising=False)
+        with pytest.raises(ValueError, match="expected KEY=VALUE"):
+            resolve_request_params(["no-equals"])

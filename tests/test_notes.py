@@ -7,7 +7,7 @@ from yearly_review.notes import (
     filter_daily_note_names,
     group_daily_note_names,
     list_daily_note_names,
-    render_month_summary,
+    read_daily_notes,
 )
 
 
@@ -141,25 +141,27 @@ class TestListDailyNoteNames:
             list_daily_note_names(Path("/notes/missing"), 2026)
 
 
-class TestRenderMonthSummary:
-    def test_renders_month_counts(self) -> None:
-        document = render_month_summary(
-            2026,
-            [
-                (1, ["2026-01-03_Sat.md", "2026-01-04_Sun.md"]),
-                (3, ["2026-03-01_Sun.md"]),
-            ],
-        )
-        assert document == (
-            "# 2026 daily notes\n"
-            "\n"
-            "## January\n"
-            "2 notes\n"
-            "\n"
-            "## March\n"
-            "1 note\n"
-        )
-        assert "2026-01-03_Sat.md" not in document
+class TestReadDailyNotes:
+    def test_reads_named_files_in_order(self, fs: FakeFilesystem) -> None:
+        folder = Path("/notes")
+        fs.create_file(folder / "2026-01-04_Sun.md", contents="later\n", encoding="utf-8")
+        fs.create_file(folder / "2026-01-03_Sat.md", contents="earlier", encoding="utf-8")
+        fs.create_file(folder / "ignored.md", contents="nope", encoding="utf-8")
 
-    def test_when_empty(self) -> None:
-        assert render_month_summary(2026, []) == "# 2026 daily notes\n\n_No daily notes found._\n"
+        assert read_daily_notes(
+            folder,
+            ["2026-01-03_Sat.md", "2026-01-04_Sun.md"],
+        ) == [
+            ("2026-01-03_Sat.md", "earlier"),
+            ("2026-01-04_Sun.md", "later\n"),
+        ]
+
+    def test_missing_file(self, fs: FakeFilesystem) -> None:
+        fs.create_dir("/notes")
+        with pytest.raises(FileNotFoundError):
+            read_daily_notes("/notes", ["2026-01-03_Sat.md"])
+
+    def test_rejects_non_utf8(self, fs: FakeFilesystem) -> None:
+        fs.create_file("/notes/2026-01-03_Sat.md", contents=b"\xff")
+        with pytest.raises(ValueError, match="not valid UTF-8"):
+            read_daily_notes("/notes", ["2026-01-03_Sat.md"])

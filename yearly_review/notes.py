@@ -1,6 +1,5 @@
-"""Find daily notes named like ``2026-01-03_Sat.md`` and summarize them by month."""
+"""Find daily notes named like ``2026-01-03_Sat.md`` and group them by month."""
 
-import calendar
 import re
 from collections.abc import Iterable, Sequence
 from datetime import date
@@ -74,15 +73,19 @@ def list_daily_note_names(folder: Path | str, year: int) -> list[str]:
     return filter_daily_note_names(names, year)
 
 
-def render_month_summary(year: int, groups: Sequence[tuple[int, Sequence[str]]]) -> str:
-    """Render monthly note counts. Does not include note contents."""
-    title = f"# {year} daily notes"
-    if not groups:
-        return f"{title}\n\n_No daily notes found._\n"
+def read_daily_notes(folder: Path | str, names: Sequence[str]) -> list[tuple[str, str]]:
+    """Return each note's filename and UTF-8 contents, in the given order.
 
-    sections: list[str] = []
-    for month, names in groups:
-        count = len(names)
-        noun = "note" if count == 1 else "notes"
-        sections.append(f"## {calendar.month_name[month]}\n{count} {noun}")
-    return f"{title}\n\n" + "\n\n".join(sections) + "\n"
+    Raises ``OSError`` if a note cannot be read, and ``ValueError`` if a note
+    is not valid UTF-8.
+    """
+    directory = Path(folder)
+    notes: list[tuple[str, str]] = []
+    for name in names:
+        path = directory / name
+        try:
+            text = path.read_text(encoding="utf-8")
+        except UnicodeDecodeError as exc:
+            raise ValueError(f"not valid UTF-8: {path}") from exc
+        notes.append((name, text))
+    return notes

@@ -1,10 +1,13 @@
 [project]
 name = "yearly-review"
 version = "0.1.0"
-description = "Summarize daily notes of a specified year, grouped by month"
+description = "Summarize each month of daily notes and draft a year review"
 readme = "README.md"
 requires-python = ">=3.14"
-dependencies = []
+dependencies = [
+    "httpx[socks]>=0.29.0",
+    "litellm>=1.114.1",
+]
 
 [project.scripts]
 yearly-review = "yearly_review.cli:main"
