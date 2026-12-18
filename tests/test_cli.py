@@ -280,7 +280,7 @@ class TestMain:
         assert "Reviewing 2026 (2 monthly summaries)..." in captured.err
         assert "Collected" not in captured.err
 
-    def test_reports_year_review_failure(
+    def test_keeps_written_summaries_when_the_year_review_fails(
         self,
         fs: FakeFilesystem,
         capsys: pytest.CaptureFixture[str],
@@ -295,12 +295,10 @@ class TestMain:
         monkeypatch.setattr("yearly_review.cli.complete_month_summary", _model_call(_FakeSummarizer()))
         monkeypatch.setattr("yearly_review.cli.complete_year_review", _model_call(Boom()))
 
-        code = main(["2026", "/notes", "--model", "openai/gpt-4o-mini"])
+        with pytest.raises(RuntimeError, match="network down"):
+            main(["2026", "/notes", "--model", "openai/gpt-4o-mini"])
 
-        assert code == 1
         captured = capsys.readouterr()
-        assert "could not review the year: network down" in captured.err
-        assert "could not summarize notes" not in captured.err
         assert "## January\nsummary of January\n" in captured.out
         assert "year review" not in captured.out
 
@@ -463,10 +461,9 @@ class TestMain:
         assert captured.out == ""
         assert captured.err == ""
 
-    def test_reports_model_failure(
+    def test_model_failure_propagates(
         self,
         fs: FakeFilesystem,
-        capsys: pytest.CaptureFixture[str],
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         fs.create_file("/notes/2026-01-03_Sat.md", contents="hello", encoding="utf-8")
@@ -477,10 +474,8 @@ class TestMain:
 
         monkeypatch.setattr("yearly_review.cli.complete_month_summary", _model_call(Boom()))
 
-        code = main(["2026", "/notes", "--model", "openai/gpt-4o-mini"])
-
-        assert code == 1
-        assert "could not summarize notes: network down" in capsys.readouterr().err
+        with pytest.raises(RuntimeError, match="network down"):
+            main(["2026", "/notes", "--model", "openai/gpt-4o-mini"])
 
     def test_rejects_non_utf8_notes(
         self, fs: FakeFilesystem, capsys: pytest.CaptureFixture[str]

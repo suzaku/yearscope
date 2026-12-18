@@ -304,9 +304,6 @@ def _summarize_months_stream(
         except ValueError as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 1, summaries
-        except Exception as exc:
-            print(f"error: could not summarize notes: {exc}", file=sys.stderr)
-            return 1, summaries
 
         _write_summary_text(
             output,
@@ -327,11 +324,6 @@ def _summarize_months_stream(
             _write_year_review(year, summaries, output, lm)
         except ValueError as exc:
             print(f"error: {exc}", file=sys.stderr)
-            return 1, summaries
-        except OSError:
-            raise
-        except Exception as exc:
-            print(f"error: could not review the year: {exc}", file=sys.stderr)
             return 1, summaries
 
     return 0, summaries
