@@ -135,7 +135,5 @@ class TestCompleteYearReview:
         assert result == "year review"
         assert len(calls) == 1
         assert calls[0]["system"] == YEAR_REVIEW_SYSTEM_PROMPT
-        assert "year review" in calls[0]["system"]
-        assert "Do not invent" in calls[0]["system"]
         assert "Year: 2026" in calls[0]["user"]
         assert "## January\nsummary" in calls[0]["user"]

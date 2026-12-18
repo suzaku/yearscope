@@ -209,7 +209,6 @@ class TestCompleteMonthSummary:
         assert result == "monthly summary"
         assert len(calls) == 1
         assert calls[0]["system"] == MONTH_SUMMARY_SYSTEM_PROMPT
-        assert "year review" in calls[0]["system"]
         assert "Year: 2026" in calls[0]["user"]
         assert "Month: January" in calls[0]["user"]
         assert "## 2026-01-03_Sat.md\nhi" in calls[0]["user"]

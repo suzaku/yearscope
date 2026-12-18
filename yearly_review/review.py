@@ -1,6 +1,7 @@
 """Second pass of the yearly review: draft a year review from monthly summaries.
 
 The year-review pass reads those summaries, not the original notes.
+The system prompt is yearly_review/prompts/year_review.md.
 """
 
 import calendar
@@ -8,16 +9,8 @@ from collections.abc import Sequence
 from typing import Protocol
 
 from yearly_review.llm import CompletesPrompt
+from yearly_review.prompts import YEAR_REVIEW_SYSTEM_PROMPT
 from yearly_review.summarize import MonthSummary
-
-YEAR_REVIEW_SYSTEM_PROMPT = """\
-Write a year review from monthly summaries of daily notes.
-
-Be faithful to the summaries. Keep the people, projects, decisions,
-events, and unfinished threads that shaped the year. Trace what
-continued, changed, or was left open across months. Do not invent
-details, judge the author, or give advice. Write in the language of
-the summaries."""
 
 
 class ReviewsYear(Protocol):

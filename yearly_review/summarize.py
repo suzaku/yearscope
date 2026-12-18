@@ -2,6 +2,7 @@
 
 The year-review pass consumes these summaries instead of the original notes,
 so each summary has to keep the details a later pass would otherwise lose.
+The system prompt is yearly_review/prompts/month_summary.md.
 """
 
 import calendar
@@ -12,14 +13,7 @@ from typing import Protocol
 
 from yearly_review.llm import CompletesPrompt
 from yearly_review.notes import read_daily_notes
-
-MONTH_SUMMARY_SYSTEM_PROMPT = """\
-Summarize one month of daily notes for a later year-review pass.
-
-Be faithful to the notes. Keep the people, projects, decisions, events,
-and unfinished threads a year review would need. Leave out days that add
-nothing. Do not invent details, judge the author, or give advice. Write
-in the language of the notes."""
+from yearly_review.prompts import MONTH_SUMMARY_SYSTEM_PROMPT
 
 
 class SummarizesMonth(Protocol):
