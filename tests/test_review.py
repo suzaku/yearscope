@@ -2,7 +2,7 @@ import pytest
 
 from yearly_review.review import (
     YEAR_REVIEW_SYSTEM_PROMPT,
-    YearReviewer,
+    complete_year_review,
     format_month_summaries,
     render_year_review,
     review_year,
@@ -121,7 +121,7 @@ class TestRenderYearReview:
         )
 
 
-class TestYearReviewer:
+class TestCompleteYearReview:
     def test_calls_language_model_with_system_and_summaries(self) -> None:
         calls: list[dict[str, str]] = []
 
@@ -130,8 +130,7 @@ class TestYearReviewer:
                 calls.append({"system": system, "user": user})
                 return "year review"
 
-        reviewer = YearReviewer(FakeLM())
-        result = reviewer(year=2026, summaries="## January\nsummary")
+        result = complete_year_review(FakeLM(), year=2026, summaries="## January\nsummary")
 
         assert result == "year review"
         assert len(calls) == 1

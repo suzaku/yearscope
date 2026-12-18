@@ -24,6 +24,15 @@ class _FakeReviewer:
         return f"review of {year}"
 
 
+def _model_call(call):
+    """Adapt a prompt callable to the (lm, **kwargs) functions the CLI calls."""
+
+    def complete(lm: object, **kwargs: object) -> str:
+        return call(**kwargs)
+
+    return complete
+
+
 class TestMain:
     def test_writes_month_summaries(
         self,
@@ -40,8 +49,8 @@ class TestMain:
         output = Path("/out/review.md")
         fake = _FakeSummarizer()
         reviewer = _FakeReviewer()
-        monkeypatch.setattr("yearly_review.cli.MonthSummarizer", lambda lm: fake)
-        monkeypatch.setattr("yearly_review.cli.YearReviewer", lambda lm: reviewer)
+        monkeypatch.setattr("yearly_review.cli.complete_month_summary", _model_call(fake))
+        monkeypatch.setattr("yearly_review.cli.complete_year_review", _model_call(reviewer))
 
         code = main(["2026", str(folder), "--model", "openai/gpt-4o-mini", "-o", str(output)])
 
@@ -102,8 +111,8 @@ class TestMain:
                 snapshots.append(output.read_text(encoding="utf-8") if output.exists() else "")
                 return super().__call__(year=year, month=month, notes=notes)
 
-        monkeypatch.setattr("yearly_review.cli.MonthSummarizer", lambda lm: Recording())
-        monkeypatch.setattr("yearly_review.cli.YearReviewer", lambda lm: _FakeReviewer())
+        monkeypatch.setattr("yearly_review.cli.complete_month_summary", _model_call(Recording()))
+        monkeypatch.setattr("yearly_review.cli.complete_year_review", _model_call(_FakeReviewer()))
 
         code = main(["2026", "/notes", "--model", "openai/gpt-4o-mini", "-o", str(output)])
 
@@ -143,8 +152,8 @@ class TestMain:
                 return super().__call__(year=year, month=month, notes=notes)
 
         monkeypatch.setattr("yearly_review.summarize.read_daily_notes", spy_read)
-        monkeypatch.setattr("yearly_review.cli.MonthSummarizer", lambda lm: Recording())
-        monkeypatch.setattr("yearly_review.cli.YearReviewer", lambda lm: _FakeReviewer())
+        monkeypatch.setattr("yearly_review.cli.complete_month_summary", _model_call(Recording()))
+        monkeypatch.setattr("yearly_review.cli.complete_year_review", _model_call(_FakeReviewer()))
 
         code = main(["2026", "/notes", "--model", "openai/gpt-4o-mini"])
 
@@ -173,7 +182,7 @@ class TestMain:
                     raise KeyboardInterrupt
                 return f"summary of {month}"
 
-        monkeypatch.setattr("yearly_review.cli.MonthSummarizer", lambda lm: StopAfterFirst())
+        monkeypatch.setattr("yearly_review.cli.complete_month_summary", _model_call(StopAfterFirst()))
 
         code = main(["2026", "/notes", "--model", "openai/gpt-4o-mini"])
 
@@ -210,8 +219,8 @@ class TestMain:
                 seen.append(summaries)
                 return "the year in review"
 
-        monkeypatch.setattr("yearly_review.cli.MonthSummarizer", lambda lm: _FakeSummarizer())
-        monkeypatch.setattr("yearly_review.cli.YearReviewer", lambda lm: Recording())
+        monkeypatch.setattr("yearly_review.cli.complete_month_summary", _model_call(_FakeSummarizer()))
+        monkeypatch.setattr("yearly_review.cli.complete_year_review", _model_call(Recording()))
 
         code = main(["2026", "/notes", "--model", "openai/gpt-4o-mini", "-o", str(output)])
 
@@ -251,8 +260,8 @@ class TestMain:
             def __call__(self, *, year: int, summaries: str) -> str:
                 raise KeyboardInterrupt
 
-        monkeypatch.setattr("yearly_review.cli.MonthSummarizer", lambda lm: _FakeSummarizer())
-        monkeypatch.setattr("yearly_review.cli.YearReviewer", lambda lm: StopReview())
+        monkeypatch.setattr("yearly_review.cli.complete_month_summary", _model_call(_FakeSummarizer()))
+        monkeypatch.setattr("yearly_review.cli.complete_year_review", _model_call(StopReview()))
 
         code = main(["2026", "/notes", "--model", "openai/gpt-4o-mini"])
 
@@ -283,8 +292,8 @@ class TestMain:
             def __call__(self, *, year: int, summaries: str) -> str:
                 raise RuntimeError("network down")
 
-        monkeypatch.setattr("yearly_review.cli.MonthSummarizer", lambda lm: _FakeSummarizer())
-        monkeypatch.setattr("yearly_review.cli.YearReviewer", lambda lm: Boom())
+        monkeypatch.setattr("yearly_review.cli.complete_month_summary", _model_call(_FakeSummarizer()))
+        monkeypatch.setattr("yearly_review.cli.complete_year_review", _model_call(Boom()))
 
         code = main(["2026", "/notes", "--model", "openai/gpt-4o-mini"])
 
@@ -302,8 +311,8 @@ class TestMain:
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         fs.create_file("/notes/2026-01-03_Sat.md", contents="hello", encoding="utf-8")
-        monkeypatch.setattr("yearly_review.cli.MonthSummarizer", lambda lm: _FakeSummarizer())
-        monkeypatch.setattr("yearly_review.cli.YearReviewer", lambda lm: _FakeReviewer())
+        monkeypatch.setattr("yearly_review.cli.complete_month_summary", _model_call(_FakeSummarizer()))
+        monkeypatch.setattr("yearly_review.cli.complete_year_review", _model_call(_FakeReviewer()))
 
         code = main(["2026", "/notes", "--model", "openai/gpt-4o-mini"])
 
@@ -328,8 +337,8 @@ class TestMain:
             "yearly_review.cli.open_language_model",
             lambda model, params=None: seen.append(model) or object(),
         )
-        monkeypatch.setattr("yearly_review.cli.MonthSummarizer", lambda lm: _FakeSummarizer())
-        monkeypatch.setattr("yearly_review.cli.YearReviewer", lambda lm: _FakeReviewer())
+        monkeypatch.setattr("yearly_review.cli.complete_month_summary", _model_call(_FakeSummarizer()))
+        monkeypatch.setattr("yearly_review.cli.complete_year_review", _model_call(_FakeReviewer()))
 
         code = main(["2026", "/notes"])
 
@@ -348,8 +357,8 @@ class TestMain:
             "yearly_review.cli.open_language_model",
             lambda model, params=None: seen.append(model) or object(),
         )
-        monkeypatch.setattr("yearly_review.cli.MonthSummarizer", lambda lm: _FakeSummarizer())
-        monkeypatch.setattr("yearly_review.cli.YearReviewer", lambda lm: _FakeReviewer())
+        monkeypatch.setattr("yearly_review.cli.complete_month_summary", _model_call(_FakeSummarizer()))
+        monkeypatch.setattr("yearly_review.cli.complete_year_review", _model_call(_FakeReviewer()))
 
         code = main(["2026", "/notes", "--model", "openai/from-flag"])
 
@@ -368,8 +377,8 @@ class TestMain:
             "yearly_review.cli.open_language_model",
             lambda model, params=None: seen.append((model, params)) or object(),
         )
-        monkeypatch.setattr("yearly_review.cli.MonthSummarizer", lambda lm: _FakeSummarizer())
-        monkeypatch.setattr("yearly_review.cli.YearReviewer", lambda lm: _FakeReviewer())
+        monkeypatch.setattr("yearly_review.cli.complete_month_summary", _model_call(_FakeSummarizer()))
+        monkeypatch.setattr("yearly_review.cli.complete_year_review", _model_call(_FakeReviewer()))
 
         code = main(
             [
@@ -431,8 +440,8 @@ class TestMain:
         def fail() -> None:
             raise AssertionError("model should not be built")
 
-        monkeypatch.setattr("yearly_review.cli.MonthSummarizer", fail)
-        monkeypatch.setattr("yearly_review.cli.YearReviewer", fail)
+        monkeypatch.setattr("yearly_review.cli.complete_month_summary", fail)
+        monkeypatch.setattr("yearly_review.cli.complete_year_review", fail)
 
         code = main(["2026", "/notes", "-o", str(output)])
 
@@ -466,7 +475,7 @@ class TestMain:
             def __call__(self, *, year: int, month: str, notes: str) -> str:
                 raise RuntimeError("network down")
 
-        monkeypatch.setattr("yearly_review.cli.MonthSummarizer", lambda lm: Boom())
+        monkeypatch.setattr("yearly_review.cli.complete_month_summary", _model_call(Boom()))
 
         code = main(["2026", "/notes", "--model", "openai/gpt-4o-mini"])
 

@@ -30,17 +30,12 @@ def format_year_review_prompt(*, year: int, summaries: str) -> str:
     return f"Year: {year}\n\n{summaries}"
 
 
-class YearReviewer:
+def complete_year_review(lm: CompletesPrompt, *, year: int, summaries: str) -> str:
     """Draft a year review from monthly summaries."""
-
-    def __init__(self, lm: CompletesPrompt) -> None:
-        self._lm = lm
-
-    def __call__(self, *, year: int, summaries: str) -> str:
-        return self._lm.complete(
-            system=YEAR_REVIEW_SYSTEM_PROMPT,
-            user=format_year_review_prompt(year=year, summaries=summaries),
-        )
+    return lm.complete(
+        system=YEAR_REVIEW_SYSTEM_PROMPT,
+        user=format_year_review_prompt(year=year, summaries=summaries),
+    )
 
 
 def format_month_summaries(summaries: Sequence[MonthSummary]) -> str:

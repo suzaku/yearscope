@@ -5,8 +5,8 @@ from pyfakefs.fake_filesystem import FakeFilesystem
 
 from yearly_review.summarize import (
     MONTH_SUMMARY_SYSTEM_PROMPT,
-    MonthSummarizer,
     MonthSummary,
+    complete_month_summary,
     format_month_notes,
     has_note_text,
     load_month_notes,
@@ -193,7 +193,7 @@ class TestRenderMonthSummaries:
         )
 
 
-class TestMonthSummarizer:
+class TestCompleteMonthSummary:
     def test_calls_language_model_with_system_and_month_notes(self) -> None:
         calls: list[dict[str, str]] = []
 
@@ -202,8 +202,9 @@ class TestMonthSummarizer:
                 calls.append({"system": system, "user": user})
                 return "monthly summary"
 
-        summarizer = MonthSummarizer(FakeLM())
-        result = summarizer(year=2026, month="January", notes="## 2026-01-03_Sat.md\nhi")
+        result = complete_month_summary(
+            FakeLM(), year=2026, month="January", notes="## 2026-01-03_Sat.md\nhi"
+        )
 
         assert result == "monthly summary"
         assert len(calls) == 1

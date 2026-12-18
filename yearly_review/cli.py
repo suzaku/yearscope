@@ -3,6 +3,7 @@
 import argparse
 import calendar
 from collections.abc import Mapping, Sequence
+from functools import partial
 import json
 import os
 from pathlib import Path
@@ -11,10 +12,10 @@ from typing import Any
 
 from yearly_review.llm import CompletesPrompt, build_request_params, open_language_model
 from yearly_review.notes import group_daily_note_names, list_daily_note_names
-from yearly_review.review import YearReviewer, render_year_review, review_year
+from yearly_review.review import complete_year_review, render_year_review, review_year
 from yearly_review.summarize import (
-    MonthSummarizer,
     MonthSummary,
+    complete_month_summary,
     load_month_notes,
     notes_have_text,
     render_month_update,
@@ -140,7 +141,7 @@ def _write_year_review(
         file=sys.stderr,
         flush=True,
     )
-    review = review_year(year, summaries, YearReviewer(lm))
+    review = review_year(year, summaries, partial(complete_year_review, lm))
     # The monthly document already ends with a newline.
     _write_summary_text(
         output,
@@ -161,7 +162,6 @@ def _summarize_months_stream(
     month_iter = load_month_notes(folder, groups)
     summaries: list[MonthSummary] = []
     lm: CompletesPrompt | None = None
-    summarizer: MonthSummarizer | None = None
 
     while True:
         try:
@@ -180,7 +180,7 @@ def _summarize_months_stream(
             continue
 
         try:
-            if summarizer is None:
+            if lm is None:
                 model = resolve_model(model_flag)
                 if model is None:
                     print(
@@ -189,9 +189,10 @@ def _summarize_months_stream(
                     )
                     return 2, summaries
                 lm = open_language_model(model, params=request_params)
-                summarizer = MonthSummarizer(lm)
             _report_month(month, len(notes))
-            summary = summarize_month(year, month, notes, summarizer)
+            summary = summarize_month(
+                year, month, notes, partial(complete_month_summary, lm)
+            )
         except ValueError as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 1, summaries

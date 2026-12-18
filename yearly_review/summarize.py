@@ -40,17 +40,14 @@ def format_month_summary_prompt(*, year: int, month: str, notes: str) -> str:
     return f"Year: {year}\nMonth: {month}\n\n{notes}"
 
 
-class MonthSummarizer:
+def complete_month_summary(
+    lm: CompletesPrompt, *, year: int, month: str, notes: str
+) -> str:
     """Summarize one month of daily notes."""
-
-    def __init__(self, lm: CompletesPrompt) -> None:
-        self._lm = lm
-
-    def __call__(self, *, year: int, month: str, notes: str) -> str:
-        return self._lm.complete(
-            system=MONTH_SUMMARY_SYSTEM_PROMPT,
-            user=format_month_summary_prompt(year=year, month=month, notes=notes),
-        )
+    return lm.complete(
+        system=MONTH_SUMMARY_SYSTEM_PROMPT,
+        user=format_month_summary_prompt(year=year, month=month, notes=notes),
+    )
 
 
 def format_month_notes(notes: Sequence[tuple[str, str]]) -> str:
