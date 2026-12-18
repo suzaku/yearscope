@@ -8,6 +8,9 @@ Daily notes are files named like `2026-01-03_Sat.md`: a calendar date, a three-l
 uv run yearly-review 2026 /path/to/notes --model openai/gpt-4o-mini
 uv run yearly-review 2026 /path/to/notes --model ollama/qwen3:8b --param temperature=0.2
 uv run yearly-review 2026 /path/to/notes -o 2026-review.md
+uv run yearly-review 2026 /path/to/notes --clear-cache
 ```
 
-Set `YEARLY_REVIEW_MODEL` instead of passing `--model`. The model id is a LiteLLM `provider/model` string, and that provider's API key must be set in the environment. Thinking is disabled by default (`reasoning_effort="none"`, `drop_params=true`). Pass `--param KEY=VALUE` (or set `YEARLY_REVIEW_MODEL_PARAMS` to a JSON object) to specify or override request parameters for the session, such as `--param 'extra_body={"think": false}'`. Note text is not cached.
+Set `YEARLY_REVIEW_MODEL` instead of passing `--model`. The model id is a LiteLLM `provider/model` string, and that provider's API key must be set in the environment. Thinking is disabled by default (`reasoning_effort="none"`, `drop_params=true`). Pass `--param KEY=VALUE` (or set `YEARLY_REVIEW_MODEL_PARAMS` to a JSON object) to specify or override request parameters for the session, such as `--param 'extra_body={"think": false}'`.
+
+Monthly summaries are cached as local files under `$XDG_CACHE_HOME/yearly-review/month-summaries`, or `~/.cache/yearly-review/month-summaries` when that variable is unset. The cache is versioned only by the SHA-256 checksum of `yearly_review/prompts/month_summary.md`. Editing `year_review.md`, the daily notes, or `--model` does not rerun monthly summaries. Pass `--clear-cache` to empty the cache before running. Note text is not cached.

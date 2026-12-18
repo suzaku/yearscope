@@ -10,8 +10,14 @@ from pathlib import Path
 import sys
 from typing import Any
 
+from yearly_review.cache import (
+    MonthSummaryCache,
+    clear_month_summary_cache,
+    default_cache_dir,
+)
 from yearly_review.llm import CompletesPrompt, build_request_params, open_language_model
 from yearly_review.notes import group_daily_note_names, list_daily_note_names
+from yearly_review.prompts import month_summary_prompt_checksum
 from yearly_review.review import complete_year_review, render_year_review, review_year
 from yearly_review.summarize import (
     MonthSummary,
@@ -31,8 +37,10 @@ def build_parser() -> argparse.ArgumentParser:
             "Daily note files are named like 2026-01-03_Sat.md. "
             "Each month is summarized with LiteLLM (thinking disabled by default) "
             "and written as soon as it is done, so a run can be stopped after the "
-            "first few months. When every month is summarized, those summaries are "
-            "turned into a year review."
+            "first few months. Monthly summaries are cached as local files, versioned "
+            "by the checksum of the month-summary prompt, so editing the year-review "
+            "prompt does not rerun them. When every month is summarized, those "
+            "summaries are turned into a year review."
         ),
     )
     parser.add_argument(
@@ -69,6 +77,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--output",
         type=Path,
         help="Write the summaries and year review to this file instead of stdout",
+    )
+    parser.add_argument(
+        "--clear-cache",
+        action="store_true",
+        help=(
+            "Empty the monthly summary cache before running, forcing monthly "
+            "summaries to be regenerated"
+        ),
     )
     return parser
 
@@ -110,13 +126,29 @@ def resolve_request_params(param_flags: Sequence[str] | None = None) -> dict[str
     return resolved
 
 
-def _report_month(month: int, count: int) -> None:
+def _report_month(month: int, count: int, *, cached: bool = False) -> None:
     noun = "note" if count == 1 else "notes"
+    action = "Using cached summary for" if cached else "Summarizing"
     print(
-        f"Summarizing {calendar.month_name[month]} ({count} {noun})...",
+        f"{action} {calendar.month_name[month]} ({count} {noun})...",
         file=sys.stderr,
         flush=True,
     )
+
+
+def _open_model(
+    model_flag: str | None,
+    request_params: Mapping[str, Any],
+) -> CompletesPrompt | None:
+    """Open the session model, or print an error and return None."""
+    model = resolve_model(model_flag)
+    if model is None:
+        print(
+            "error: pass --model or set YEARLY_REVIEW_MODEL",
+            file=sys.stderr,
+        )
+        return None
+    return open_language_model(model, params=request_params)
 
 
 def _write_summary_text(output: Path | None, text: str, *, first: bool) -> None:
@@ -157,8 +189,14 @@ def _summarize_months_stream(
     model_flag: str | None,
     request_params: Mapping[str, Any],
     output: Path | None,
+    cache: MonthSummaryCache,
 ) -> tuple[int, list[MonthSummary]]:
-    """Read, summarize, and write each non-blank month in order."""
+    """Read, summarize, and write each non-blank month in order.
+
+    A month already stored for this month-summary prompt checksum is not sent
+    to the model. Note edits do not invalidate that file. The model is still
+    opened before the first month is written, because the year review needs it.
+    """
     month_iter = load_month_notes(folder, groups)
     summaries: list[MonthSummary] = []
     lm: CompletesPrompt | None = None
@@ -179,20 +217,20 @@ def _summarize_months_stream(
         if not notes_have_text(notes):
             continue
 
+        cached = cache.get(year, month)
         try:
             if lm is None:
-                model = resolve_model(model_flag)
-                if model is None:
-                    print(
-                        "error: pass --model or set YEARLY_REVIEW_MODEL",
-                        file=sys.stderr,
-                    )
+                lm = _open_model(model_flag, request_params)
+                if lm is None:
                     return 2, summaries
-                lm = open_language_model(model, params=request_params)
-            _report_month(month, len(notes))
-            summary = summarize_month(
-                year, month, notes, partial(complete_month_summary, lm)
-            )
+            if cached is not None:
+                _report_month(month, len(notes), cached=True)
+                summary = MonthSummary(month=month, summary=cached)
+            else:
+                _report_month(month, len(notes))
+                summary = summarize_month(
+                    year, month, notes, partial(complete_month_summary, lm)
+                )
         except ValueError as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 1, summaries
@@ -206,6 +244,12 @@ def _summarize_months_stream(
             first=not summaries,
         )
         summaries.append(summary)
+        if cached is None:
+            try:
+                cache.put(year, month, summary.summary)
+            except OSError as exc:
+                print(f"error: could not write summary cache: {exc}", file=sys.stderr)
+                return 1, summaries
 
     if summaries:
         assert lm is not None
@@ -243,14 +287,34 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: not a folder: {folder}", file=sys.stderr)
         return 2
 
+    cache_dir = default_cache_dir()
+    if args.clear_cache:
+        try:
+            clear_month_summary_cache(cache_dir)
+        except OSError as exc:
+            print(f"error: could not clear summary cache: {exc}", file=sys.stderr)
+            return 1
+        print(
+            f"Cleared monthly summary cache ({cache_dir})",
+            file=sys.stderr,
+            flush=True,
+        )
+
     names = list_daily_note_names(folder, args.year)
     groups = group_daily_note_names(names, args.year)
     if not groups:
         return 0
 
+    cache = MonthSummaryCache(cache_dir, month_summary_prompt_checksum())
     try:
         code, summaries = _summarize_months_stream(
-            args.year, folder, groups, args.model, request_params, args.output
+            args.year,
+            folder,
+            groups,
+            args.model,
+            request_params,
+            args.output,
+            cache,
         )
     except KeyboardInterrupt:
         return 130  # 128 + SIGINT

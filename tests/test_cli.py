@@ -513,6 +513,186 @@ class TestMain:
             main(["10000", "/notes"])
         assert exc.value.code == 2
 
+    def test_reuses_cached_monthly_summaries(
+        self,
+        fs: FakeFilesystem,
+        capsys: pytest.CaptureFixture[str],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        fs.create_file("/notes/2026-01-03_Sat.md", contents="hello", encoding="utf-8")
+        fs.create_file("/notes/2026-03-01_Sun.md", contents="garden", encoding="utf-8")
+        monkeypatch.setattr("yearly_review.cli.default_cache_dir", lambda: Path("/cache"))
+        fake = _FakeSummarizer()
+        reviewer = _FakeReviewer()
+        monkeypatch.setattr("yearly_review.cli.complete_month_summary", _model_call(fake))
+        monkeypatch.setattr("yearly_review.cli.complete_year_review", _model_call(reviewer))
+
+        assert main(["2026", "/notes", "--model", "openai/gpt-4o-mini"]) == 0
+        first = capsys.readouterr()
+
+        assert main(["2026", "/notes", "--model", "openai/gpt-4o-mini"]) == 0
+
+        assert [call["month"] for call in fake.calls] == ["January", "March"]
+        assert len(reviewer.calls) == 2
+        assert reviewer.calls[1] == reviewer.calls[0]
+        assert "Summarizing January (1 note)..." in first.err
+        assert "Summarizing March (1 note)..." in first.err
+        second = capsys.readouterr()
+        assert "Using cached summary for January (1 note)..." in second.err
+        assert "Using cached summary for March (1 note)..." in second.err
+        assert "Summarizing" not in second.err
+        assert "Reviewing 2026 (2 monthly summaries)..." in second.err
+        assert second.out == first.out
+
+    def test_reuses_a_cached_month_when_its_notes_change(
+        self,
+        fs: FakeFilesystem,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        fs.create_file("/notes/2026-01-03_Sat.md", contents="hello", encoding="utf-8")
+        fs.create_file("/notes/2026-02-01_Sun.md", contents="more", encoding="utf-8")
+        monkeypatch.setattr("yearly_review.cli.default_cache_dir", lambda: Path("/cache"))
+        fake = _FakeSummarizer()
+        monkeypatch.setattr("yearly_review.cli.complete_month_summary", _model_call(fake))
+        monkeypatch.setattr(
+            "yearly_review.cli.complete_year_review", _model_call(_FakeReviewer())
+        )
+
+        assert main(["2026", "/notes", "--model", "openai/gpt-4o-mini"]) == 0
+        Path("/notes/2026-02-01_Sun.md").write_text("changed", encoding="utf-8")
+        assert main(["2026", "/notes", "--model", "openai/gpt-4o-mini"]) == 0
+
+        assert [call["month"] for call in fake.calls] == ["January", "February"]
+        assert "changed" not in str(fake.calls)
+
+    def test_writes_a_cached_month_before_summarizing_the_next(
+        self,
+        fs: FakeFilesystem,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        fs.create_file("/notes/2026-01-03_Sat.md", contents="hello", encoding="utf-8")
+        fs.create_dir("/out")
+        output = Path("/out/review.md")
+        monkeypatch.setattr("yearly_review.cli.default_cache_dir", lambda: Path("/cache"))
+        monkeypatch.setattr(
+            "yearly_review.cli.complete_month_summary", _model_call(_FakeSummarizer())
+        )
+        monkeypatch.setattr(
+            "yearly_review.cli.complete_year_review", _model_call(_FakeReviewer())
+        )
+        assert main(["2026", "/notes", "--model", "openai/gpt-4o-mini", "-o", str(output)]) == 0
+
+        fs.create_file("/notes/2026-02-01_Sun.md", contents="more", encoding="utf-8")
+        snapshots: list[str] = []
+
+        class Recording(_FakeSummarizer):
+            def __call__(self, *, year: int, month: str, notes: str) -> str:
+                snapshots.append(output.read_text(encoding="utf-8"))
+                return super().__call__(year=year, month=month, notes=notes)
+
+        monkeypatch.setattr("yearly_review.cli.complete_month_summary", _model_call(Recording()))
+
+        assert main(["2026", "/notes", "--model", "openai/gpt-4o-mini", "-o", str(output)]) == 0
+
+        assert snapshots == [
+            "# 2026 monthly summaries\n"
+            "\n"
+            "## January\n"
+            "summary of January\n"
+        ]
+
+    def test_versions_the_cache_by_the_month_summary_prompt_checksum(
+        self,
+        fs: FakeFilesystem,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        fs.create_file("/notes/2026-01-03_Sat.md", contents="hello", encoding="utf-8")
+        monkeypatch.setattr("yearly_review.cli.default_cache_dir", lambda: Path("/cache"))
+        monkeypatch.setattr(
+            "yearly_review.cli.month_summary_prompt_checksum", lambda: "month-prompt"
+        )
+        monkeypatch.setattr(
+            "yearly_review.cli.complete_month_summary", _model_call(_FakeSummarizer())
+        )
+        monkeypatch.setattr(
+            "yearly_review.cli.complete_year_review", _model_call(_FakeReviewer())
+        )
+
+        assert main(["2026", "/notes", "--model", "openai/gpt-4o-mini"]) == 0
+
+        path = Path("/cache/month-prompt/2026/01.md")
+        assert path.is_file()
+        assert not Path("/cache/year-review").exists()
+        payload = path.read_text(encoding="utf-8")
+        assert "summary of January" in payload
+
+    def test_reruns_monthly_summaries_when_the_prompt_checksum_changes(
+        self,
+        fs: FakeFilesystem,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        fs.create_file("/notes/2026-01-03_Sat.md", contents="hello", encoding="utf-8")
+        monkeypatch.setattr("yearly_review.cli.default_cache_dir", lambda: Path("/cache"))
+        versions = iter(["v1", "v2"])
+        monkeypatch.setattr(
+            "yearly_review.cli.month_summary_prompt_checksum",
+            lambda: next(versions),
+        )
+        fake = _FakeSummarizer()
+        monkeypatch.setattr("yearly_review.cli.complete_month_summary", _model_call(fake))
+        monkeypatch.setattr(
+            "yearly_review.cli.complete_year_review", _model_call(_FakeReviewer())
+        )
+
+        assert main(["2026", "/notes", "--model", "openai/gpt-4o-mini"]) == 0
+        assert main(["2026", "/notes", "--model", "openai/gpt-4o-mini"]) == 0
+
+        assert [call["month"] for call in fake.calls] == ["January", "January"]
+        assert Path("/cache/v1/2026/01.md").is_file()
+        assert Path("/cache/v2/2026/01.md").is_file()
+
+    def test_clear_cache_discards_monthly_summaries_before_running(
+        self,
+        fs: FakeFilesystem,
+        capsys: pytest.CaptureFixture[str],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        fs.create_file("/notes/2026-01-03_Sat.md", contents="hello", encoding="utf-8")
+        fs.create_file("/cache/month-prompt/leftover.txt", contents="stale", encoding="utf-8")
+        monkeypatch.setattr("yearly_review.cli.default_cache_dir", lambda: Path("/cache"))
+        monkeypatch.setattr(
+            "yearly_review.cli.month_summary_prompt_checksum", lambda: "month-prompt"
+        )
+        fake = _FakeSummarizer()
+        monkeypatch.setattr("yearly_review.cli.complete_month_summary", _model_call(fake))
+        monkeypatch.setattr(
+            "yearly_review.cli.complete_year_review", _model_call(_FakeReviewer())
+        )
+
+        assert main(["2026", "/notes", "--model", "openai/gpt-4o-mini"]) == 0
+        assert main(["2026", "/notes", "--model", "openai/gpt-4o-mini", "--clear-cache"]) == 0
+
+        assert [call["month"] for call in fake.calls] == ["January", "January"]
+        assert not Path("/cache/month-prompt/leftover.txt").exists()
+        assert Path("/cache/month-prompt/2026/01.md").is_file()
+        assert "Cleared monthly summary cache (/cache)" in capsys.readouterr().err
+
+    def test_clears_the_cache_when_there_are_no_notes(
+        self,
+        fs: FakeFilesystem,
+        capsys: pytest.CaptureFixture[str],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        fs.create_dir("/notes")
+        fs.create_file("/cache/old/2026/01.json", contents="{}", encoding="utf-8")
+        monkeypatch.setattr("yearly_review.cli.default_cache_dir", lambda: Path("/cache"))
+
+        code = main(["2026", "/notes", "--clear-cache"])
+
+        assert code == 0
+        assert not Path("/cache").exists()
+        assert "Cleared monthly summary cache (/cache)" in capsys.readouterr().err
+
 
 class TestResolveRequestParams:
     def test_parses_cli_json_and_string_values(
