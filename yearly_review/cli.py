@@ -36,7 +36,8 @@ _PATH = click.Path(path_type=Path, readable=False)
     name="yearly-review",
     context_settings={"help_option_names": ["-h", "--help"]},
     epilog=(
-        "Daily note files are named like 2026-01-03_Sat.md. "
+        "Daily note files start with a YYYY-MM-DD date, like 2026-01-03.md "
+        "or 2026-01-03_Sat.md. Text after the date is ignored. "
         "Each month is summarized with LiteLLM (thinking disabled by default) "
         "and written as soon as it is done, so a run can be stopped after the "
         "first few months. Monthly summaries are cached as local files, versioned "
@@ -48,7 +49,7 @@ _PATH = click.Path(path_type=Path, readable=False)
 @click.argument(
     "year",
     type=click.IntRange(1, 9999),
-    help="Year to review, matching the YYYY prefix of note filenames",
+    help="Year to review, matching the YYYY-MM-DD prefix of note filenames",
 )
 @click.argument(
     "folder",
@@ -123,7 +124,7 @@ def cli(
         )
 
     names = list_daily_note_names(folder, year)
-    groups = group_daily_note_names(names, year)
+    groups = group_daily_note_names(names)
     if not groups:
         return 0
 

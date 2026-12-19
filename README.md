@@ -2,7 +2,7 @@
 
 Summarize daily notes for one year, then draft a year review.
 
-Daily notes are files named like `2026-01-03_Sat.md`: a calendar date, a three-letter English weekday, and a `.md` extension. The tool reads notes directly in the given folder, groups them by month, and asks a language model for a summary of each month. Each summary is written as soon as that month is done, so a run can be stopped after the first few months. If no note has any text, it exits without writing a summary. When every month has been summarized, the same model drafts a year review from those summaries rather than the original notes.
+Daily notes are `.md` files whose names start with a `YYYY-MM-DD` date, such as `2026-01-03.md` or `2026-01-03_Sat.md`. Text after the date is ignored. The tool reads notes directly in the given folder, groups them by month, and asks a language model for a summary of each month. Each summary is written as soon as that month is done, so a run can be stopped after the first few months. If no note has any text, it exits without writing a summary. When every month has been summarized, the same model drafts a year review from those summaries rather than the original notes.
 
 ```bash
 uv run yearly-review 2026 /path/to/notes --model openai/gpt-4o-mini

@@ -41,10 +41,10 @@ class TestMain:
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         folder = Path("/notes")
-        fs.create_file(folder / "2026-01-03_Sat.md", contents="shipped the draft", encoding="utf-8")
-        fs.create_file(folder / "2026-01-04_Sun.md", contents="rested", encoding="utf-8")
-        fs.create_file(folder / "2026-03-01_Sun.md", contents="started the garden", encoding="utf-8")
-        fs.create_file(folder / "2025-12-31_Wed.md", contents="last year", encoding="utf-8")
+        fs.create_file(folder / "2026-01-03.md", contents="shipped the draft", encoding="utf-8")
+        fs.create_file(folder / "2026-01-04.md", contents="rested", encoding="utf-8")
+        fs.create_file(folder / "2026-03-01.md", contents="started the garden", encoding="utf-8")
+        fs.create_file(folder / "2025-12-31.md", contents="last year", encoding="utf-8")
         fs.create_dir("/out")
         output = Path("/out/review.md")
         fake = _FakeSummarizer()
@@ -100,8 +100,8 @@ class TestMain:
         fs: FakeFilesystem,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        fs.create_file("/notes/2026-01-03_Sat.md", contents="hello", encoding="utf-8")
-        fs.create_file("/notes/2026-02-01_Sun.md", contents="more", encoding="utf-8")
+        fs.create_file("/notes/2026-01-03.md", contents="hello", encoding="utf-8")
+        fs.create_file("/notes/2026-02-01.md", contents="more", encoding="utf-8")
         fs.create_dir("/out")
         output = Path("/out/review.md")
         snapshots: list[str] = []
@@ -136,8 +136,8 @@ class TestMain:
     ) -> None:
         from yearly_review import notes as notes_module
 
-        fs.create_file("/notes/2026-01-03_Sat.md", contents="hello", encoding="utf-8")
-        fs.create_file("/notes/2026-02-01_Sun.md", contents="more", encoding="utf-8")
+        fs.create_file("/notes/2026-01-03.md", contents="hello", encoding="utf-8")
+        fs.create_file("/notes/2026-02-01.md", contents="more", encoding="utf-8")
         read_batches: list[list[str]] = []
         seen_at_summarize: list[list[list[str]]] = []
         original_read = notes_module.read_daily_notes
@@ -159,8 +159,8 @@ class TestMain:
 
         assert code == 0
         assert seen_at_summarize == [
-            [["2026-01-03_Sat.md"]],
-            [["2026-01-03_Sat.md"], ["2026-02-01_Sun.md"]],
+            [["2026-01-03.md"]],
+            [["2026-01-03.md"], ["2026-02-01.md"]],
         ]
 
     def test_keeps_finished_months_when_interrupted(
@@ -169,8 +169,8 @@ class TestMain:
         capsys: pytest.CaptureFixture[str],
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        fs.create_file("/notes/2026-01-03_Sat.md", contents="hello", encoding="utf-8")
-        fs.create_file("/notes/2026-02-01_Sun.md", contents="more", encoding="utf-8")
+        fs.create_file("/notes/2026-01-03.md", contents="hello", encoding="utf-8")
+        fs.create_file("/notes/2026-02-01.md", contents="more", encoding="utf-8")
 
         class StopAfterFirst:
             def __init__(self) -> None:
@@ -204,10 +204,10 @@ class TestMain:
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         fs.create_file(
-            "/notes/2026-01-03_Sat.md", contents="shipped the draft", encoding="utf-8"
+            "/notes/2026-01-03.md", contents="shipped the draft", encoding="utf-8"
         )
         fs.create_file(
-            "/notes/2026-03-01_Sun.md", contents="started the garden", encoding="utf-8"
+            "/notes/2026-03-01.md", contents="started the garden", encoding="utf-8"
         )
         fs.create_dir("/out")
         output = Path("/out/review.md")
@@ -253,8 +253,8 @@ class TestMain:
         capsys: pytest.CaptureFixture[str],
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        fs.create_file("/notes/2026-01-03_Sat.md", contents="hello", encoding="utf-8")
-        fs.create_file("/notes/2026-02-01_Sun.md", contents="more", encoding="utf-8")
+        fs.create_file("/notes/2026-01-03.md", contents="hello", encoding="utf-8")
+        fs.create_file("/notes/2026-02-01.md", contents="more", encoding="utf-8")
 
         class StopReview:
             def __call__(self, *, year: int, summaries: str) -> str:
@@ -286,7 +286,7 @@ class TestMain:
         capsys: pytest.CaptureFixture[str],
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        fs.create_file("/notes/2026-01-03_Sat.md", contents="hello", encoding="utf-8")
+        fs.create_file("/notes/2026-01-03.md", contents="hello", encoding="utf-8")
 
         class Boom:
             def __call__(self, *, year: int, summaries: str) -> str:
@@ -308,7 +308,7 @@ class TestMain:
         capsys: pytest.CaptureFixture[str],
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        fs.create_file("/notes/2026-01-03_Sat.md", contents="hello", encoding="utf-8")
+        fs.create_file("/notes/2026-01-03.md", contents="hello", encoding="utf-8")
         monkeypatch.setattr("yearly_review.cli.complete_month_summary", _model_call(_FakeSummarizer()))
         monkeypatch.setattr("yearly_review.cli.complete_year_review", _model_call(_FakeReviewer()))
 
@@ -327,7 +327,7 @@ class TestMain:
         fs: FakeFilesystem,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        fs.create_file("/notes/2026-01-03_Sat.md", contents="hello", encoding="utf-8")
+        fs.create_file("/notes/2026-01-03.md", contents="hello", encoding="utf-8")
         seen: list[str] = []
         monkeypatch.delenv("YEARLY_REVIEW_MODEL", raising=False)
         monkeypatch.setenv("YEARLY_REVIEW_MODEL", "openai/from-env")
@@ -348,7 +348,7 @@ class TestMain:
         fs: FakeFilesystem,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        fs.create_file("/notes/2026-01-03_Sat.md", contents="hello", encoding="utf-8")
+        fs.create_file("/notes/2026-01-03.md", contents="hello", encoding="utf-8")
         seen: list[str] = []
         monkeypatch.setenv("YEARLY_REVIEW_MODEL", "openai/from-env")
         monkeypatch.setattr(
@@ -368,7 +368,7 @@ class TestMain:
         fs: FakeFilesystem,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        fs.create_file("/notes/2026-01-03_Sat.md", contents="hello", encoding="utf-8")
+        fs.create_file("/notes/2026-01-03.md", contents="hello", encoding="utf-8")
         seen: list[tuple[str, object]] = []
         monkeypatch.setenv("YEARLY_REVIEW_MODEL_PARAMS", '{"temperature": 0.5}')
         monkeypatch.setattr(
@@ -417,7 +417,7 @@ class TestMain:
         capsys: pytest.CaptureFixture[str],
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        fs.create_file("/notes/2026-01-03_Sat.md", contents="hello", encoding="utf-8")
+        fs.create_file("/notes/2026-01-03.md", contents="hello", encoding="utf-8")
         monkeypatch.delenv("YEARLY_REVIEW_MODEL", raising=False)
 
         code = main(["2026", "/notes"])
@@ -431,7 +431,7 @@ class TestMain:
         capsys: pytest.CaptureFixture[str],
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        fs.create_file("/notes/2026-01-03_Sat.md", contents=" \n", encoding="utf-8")
+        fs.create_file("/notes/2026-01-03.md", contents=" \n", encoding="utf-8")
         output = Path("/out/review.md")
         monkeypatch.delenv("YEARLY_REVIEW_MODEL", raising=False)
 
@@ -461,12 +461,30 @@ class TestMain:
         assert captured.out == ""
         assert captured.err == ""
 
+    def test_reads_a_suffix_after_the_date(
+        self,
+        fs: FakeFilesystem,
+        capsys: pytest.CaptureFixture[str],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        fs.create_file("/notes/2026-01-03_Sat.md", contents="hello", encoding="utf-8")
+        fs.create_file("/notes/2026-01-04.md", contents="official", encoding="utf-8")
+        monkeypatch.setattr("yearly_review.cli.complete_month_summary", _model_call(_FakeSummarizer()))
+        monkeypatch.setattr("yearly_review.cli.complete_year_review", _model_call(_FakeReviewer()))
+
+        code = main(["2026", "/notes", "--model", "openai/gpt-4o-mini"])
+
+        assert code == 0
+        captured = capsys.readouterr()
+        assert "## January\nsummary of January\n" in captured.out
+        assert "Collected 2 daily notes for 2026" in captured.err
+
     def test_model_failure_propagates(
         self,
         fs: FakeFilesystem,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        fs.create_file("/notes/2026-01-03_Sat.md", contents="hello", encoding="utf-8")
+        fs.create_file("/notes/2026-01-03.md", contents="hello", encoding="utf-8")
 
         class Boom:
             def __call__(self, *, year: int, month: str, notes: str) -> str:
@@ -480,7 +498,7 @@ class TestMain:
     def test_rejects_non_utf8_notes(
         self, fs: FakeFilesystem, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        fs.create_file("/notes/2026-01-03_Sat.md", contents=b"\xff")
+        fs.create_file("/notes/2026-01-03.md", contents=b"\xff")
 
         code = main(["2026", "/notes", "--model", "openai/gpt-4o-mini"])
 
@@ -517,8 +535,8 @@ class TestMain:
         capsys: pytest.CaptureFixture[str],
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        fs.create_file("/notes/2026-01-03_Sat.md", contents="hello", encoding="utf-8")
-        fs.create_file("/notes/2026-03-01_Sun.md", contents="garden", encoding="utf-8")
+        fs.create_file("/notes/2026-01-03.md", contents="hello", encoding="utf-8")
+        fs.create_file("/notes/2026-03-01.md", contents="garden", encoding="utf-8")
         monkeypatch.setattr("yearly_review.cli.default_cache_dir", lambda: Path("/cache"))
         fake = _FakeSummarizer()
         reviewer = _FakeReviewer()
@@ -547,8 +565,8 @@ class TestMain:
         fs: FakeFilesystem,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        fs.create_file("/notes/2026-01-03_Sat.md", contents="hello", encoding="utf-8")
-        fs.create_file("/notes/2026-02-01_Sun.md", contents="more", encoding="utf-8")
+        fs.create_file("/notes/2026-01-03.md", contents="hello", encoding="utf-8")
+        fs.create_file("/notes/2026-02-01.md", contents="more", encoding="utf-8")
         monkeypatch.setattr("yearly_review.cli.default_cache_dir", lambda: Path("/cache"))
         fake = _FakeSummarizer()
         monkeypatch.setattr("yearly_review.cli.complete_month_summary", _model_call(fake))
@@ -557,7 +575,7 @@ class TestMain:
         )
 
         assert main(["2026", "/notes", "--model", "openai/gpt-4o-mini"]) == 0
-        Path("/notes/2026-02-01_Sun.md").write_text("changed", encoding="utf-8")
+        Path("/notes/2026-02-01.md").write_text("changed", encoding="utf-8")
         assert main(["2026", "/notes", "--model", "openai/gpt-4o-mini"]) == 0
 
         assert [call["month"] for call in fake.calls] == ["January", "February"]
@@ -568,7 +586,7 @@ class TestMain:
         fs: FakeFilesystem,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        fs.create_file("/notes/2026-01-03_Sat.md", contents="hello", encoding="utf-8")
+        fs.create_file("/notes/2026-01-03.md", contents="hello", encoding="utf-8")
         fs.create_dir("/out")
         output = Path("/out/review.md")
         monkeypatch.setattr("yearly_review.cli.default_cache_dir", lambda: Path("/cache"))
@@ -580,7 +598,7 @@ class TestMain:
         )
         assert main(["2026", "/notes", "--model", "openai/gpt-4o-mini", "-o", str(output)]) == 0
 
-        fs.create_file("/notes/2026-02-01_Sun.md", contents="more", encoding="utf-8")
+        fs.create_file("/notes/2026-02-01.md", contents="more", encoding="utf-8")
         snapshots: list[str] = []
 
         class Recording(_FakeSummarizer):
@@ -604,7 +622,7 @@ class TestMain:
         fs: FakeFilesystem,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        fs.create_file("/notes/2026-01-03_Sat.md", contents="hello", encoding="utf-8")
+        fs.create_file("/notes/2026-01-03.md", contents="hello", encoding="utf-8")
         monkeypatch.setattr("yearly_review.cli.default_cache_dir", lambda: Path("/cache"))
         monkeypatch.setattr(
             "yearly_review.cli.month_summary_prompt_checksum", lambda: "month-prompt"
@@ -629,7 +647,7 @@ class TestMain:
         fs: FakeFilesystem,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        fs.create_file("/notes/2026-01-03_Sat.md", contents="hello", encoding="utf-8")
+        fs.create_file("/notes/2026-01-03.md", contents="hello", encoding="utf-8")
         monkeypatch.setattr("yearly_review.cli.default_cache_dir", lambda: Path("/cache"))
         versions = iter(["v1", "v2"])
         monkeypatch.setattr(
@@ -655,7 +673,7 @@ class TestMain:
         capsys: pytest.CaptureFixture[str],
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        fs.create_file("/notes/2026-01-03_Sat.md", contents="hello", encoding="utf-8")
+        fs.create_file("/notes/2026-01-03.md", contents="hello", encoding="utf-8")
         fs.create_file("/cache/month-prompt/leftover.txt", contents="stale", encoding="utf-8")
         monkeypatch.setattr("yearly_review.cli.default_cache_dir", lambda: Path("/cache"))
         monkeypatch.setattr(
