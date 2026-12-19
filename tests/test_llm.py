@@ -2,11 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from yearly_review.llm import (
-    LanguageModel,
-    build_request_params,
-    open_language_model,
-)
+from yearly_review.llm import LanguageModel, build_request_params
 
 
 class TestBuildRequestParams:
@@ -46,18 +42,10 @@ class TestBuildRequestParams:
             build_request_params({"stream": True})
 
 
-class TestOpenLanguageModel:
-    def test_disables_thinking_by_default(self) -> None:
-        lm = open_language_model("ollama/qwen3:8b")
-        assert lm.model == "ollama/qwen3:8b"
-        assert lm.request_params() == {
-            "reasoning_effort": "none",
-            "drop_params": True,
-        }
-
+class TestLanguageModel:
     def test_rejects_blank_model(self) -> None:
         with pytest.raises(ValueError, match="non-empty string"):
-            open_language_model("  ")
+            LanguageModel("  ")
 
 
 class TestLanguageModelComplete:

@@ -7,7 +7,6 @@ from yearly_review.prompts import (
     MONTH_SUMMARY_SYSTEM_PROMPT,
     YEAR_REVIEW_SYSTEM_PROMPT,
     month_summary_prompt_checksum,
-    prompt_checksum,
     read_prompt,
 )
 
@@ -27,22 +26,6 @@ class _PromptRoot:
 
     def joinpath(self, name: str) -> _PromptFile:
         return _PromptFile(self.text)
-
-
-class _PromptBytes:
-    def __init__(self, data: bytes) -> None:
-        self.data = data
-
-    def read_bytes(self) -> bytes:
-        return self.data
-
-
-class _PromptBytesRoot:
-    def __init__(self, data: bytes) -> None:
-        self.data = data
-
-    def joinpath(self, name: str) -> _PromptBytes:
-        return _PromptBytes(self.data)
 
 
 class TestReadPrompt:
@@ -76,16 +59,6 @@ class TestReadPrompt:
     def test_rejects_a_missing_file(self) -> None:
         with pytest.raises(FileNotFoundError):
             read_prompt("missing.md")
-
-
-class TestPromptChecksum:
-    def test_hashes_raw_file_bytes(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr(
-            "yearly_review.prompts.files",
-            lambda package: _PromptBytesRoot(b"\nhello\n"),
-        )
-        assert prompt_checksum("custom.md") == hashlib.sha256(b"\nhello\n").hexdigest()
-        assert prompt_checksum("custom.md") != hashlib.sha256(b"hello").hexdigest()
 
 
 class TestMonthSummaryPromptChecksum:

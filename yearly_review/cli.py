@@ -16,7 +16,7 @@ from yearly_review.cache import (
     clear_month_summary_cache,
     default_cache_dir,
 )
-from yearly_review.llm import CompletesPrompt, build_request_params, open_language_model
+from yearly_review.llm import CompletesPrompt, LanguageModel, build_request_params
 from yearly_review.notes import group_daily_note_names, list_daily_note_names
 from yearly_review.prompts import month_summary_prompt_checksum
 from yearly_review.review import complete_year_review, render_year_review, review_year
@@ -219,7 +219,7 @@ def _open_model(
             file=sys.stderr,
         )
         return None
-    return open_language_model(model, params=request_params)
+    return LanguageModel(model=model, params=dict(request_params))
 
 
 def _write_summary_text(output: Path | None, text: str, *, first: bool) -> None:

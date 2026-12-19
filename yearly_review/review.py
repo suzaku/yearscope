@@ -18,16 +18,11 @@ class ReviewsYear(Protocol):
         """Return a self-contained year review drafted from monthly summaries."""
 
 
-def format_year_review_prompt(*, year: int, summaries: str) -> str:
-    """Format the user message for the year-review request."""
-    return f"Year: {year}\n\n{summaries}"
-
-
 def complete_year_review(lm: CompletesPrompt, *, year: int, summaries: str) -> str:
     """Draft a year review from monthly summaries."""
     return lm.complete(
         system=YEAR_REVIEW_SYSTEM_PROMPT,
-        user=format_year_review_prompt(year=year, summaries=summaries),
+        user=f"Year: {year}\n\n{summaries}",
     )
 
 

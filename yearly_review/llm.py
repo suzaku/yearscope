@@ -53,10 +53,6 @@ class LanguageModel:
             raise ValueError("model must be a non-empty string")
         build_request_params(self.params)
 
-    def request_params(self) -> dict[str, Any]:
-        """Return effective LiteLLM kwargs for each completion call."""
-        return build_request_params(self.params)
-
     def complete(self, *, system: str, user: str) -> str:
         """Run one non-cached chat completion and return its text."""
         response = litellm.completion(
@@ -65,7 +61,7 @@ class LanguageModel:
                 {"role": "system", "content": system},
                 {"role": "user", "content": user},
             ],
-            **self.request_params(),
+            **build_request_params(self.params),
         )
         choices = getattr(response, "choices", None) or []
         if not choices:
@@ -75,11 +71,3 @@ class LanguageModel:
         if not isinstance(content, str) or not content.strip():
             raise ValueError("model returned empty content")
         return content.strip()
-
-
-def open_language_model(
-    model: str,
-    params: Mapping[str, Any] | None = None,
-) -> LanguageModel:
-    """Create a LiteLLM client for one review session without caching."""
-    return LanguageModel(model=model, params=dict(params) if params else {})

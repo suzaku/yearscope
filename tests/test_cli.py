@@ -332,7 +332,7 @@ class TestMain:
         monkeypatch.delenv("YEARLY_REVIEW_MODEL", raising=False)
         monkeypatch.setenv("YEARLY_REVIEW_MODEL", "openai/from-env")
         monkeypatch.setattr(
-            "yearly_review.cli.open_language_model",
+            "yearly_review.cli.LanguageModel",
             lambda model, params=None: seen.append(model) or object(),
         )
         monkeypatch.setattr("yearly_review.cli.complete_month_summary", _model_call(_FakeSummarizer()))
@@ -352,7 +352,7 @@ class TestMain:
         seen: list[str] = []
         monkeypatch.setenv("YEARLY_REVIEW_MODEL", "openai/from-env")
         monkeypatch.setattr(
-            "yearly_review.cli.open_language_model",
+            "yearly_review.cli.LanguageModel",
             lambda model, params=None: seen.append(model) or object(),
         )
         monkeypatch.setattr("yearly_review.cli.complete_month_summary", _model_call(_FakeSummarizer()))
@@ -372,7 +372,7 @@ class TestMain:
         seen: list[tuple[str, object]] = []
         monkeypatch.setenv("YEARLY_REVIEW_MODEL_PARAMS", '{"temperature": 0.5}')
         monkeypatch.setattr(
-            "yearly_review.cli.open_language_model",
+            "yearly_review.cli.LanguageModel",
             lambda model, params=None: seen.append((model, params)) or object(),
         )
         monkeypatch.setattr("yearly_review.cli.complete_month_summary", _model_call(_FakeSummarizer()))

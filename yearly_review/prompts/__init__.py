@@ -18,12 +18,6 @@ def read_prompt(name: str) -> str:
     return text
 
 
-def prompt_checksum(name: str) -> str:
-    """Return the SHA-256 checksum of a prompt file's raw bytes."""
-    data = files(__package__).joinpath(name).read_bytes()
-    return hashlib.sha256(data).hexdigest()
-
-
 # The month-summary prompt this process will send. The year-review prompt is
 # intentionally not part of the cache version.
 _MONTH_SUMMARY_PROMPT_BYTES = files(__package__).joinpath("month_summary.md").read_bytes()

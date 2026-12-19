@@ -29,18 +29,13 @@ class MonthSummary:
     summary: str
 
 
-def format_month_summary_prompt(*, year: int, month: str, notes: str) -> str:
-    """Format the user message for one month's summary request."""
-    return f"Year: {year}\nMonth: {month}\n\n{notes}"
-
-
 def complete_month_summary(
     lm: CompletesPrompt, *, year: int, month: str, notes: str
 ) -> str:
     """Summarize one month of daily notes."""
     return lm.complete(
         system=MONTH_SUMMARY_SYSTEM_PROMPT,
-        user=format_month_summary_prompt(year=year, month=month, notes=notes),
+        user=f"Year: {year}\nMonth: {month}\n\n{notes}",
     )
 
 
@@ -66,11 +61,6 @@ def load_month_notes(
 def notes_have_text(notes: Sequence[tuple[str, str]]) -> bool:
     """Return whether any note in one month contains non-whitespace text."""
     return any(body.strip() for _, body in notes)
-
-
-def has_note_text(months: Iterable[tuple[int, Sequence[tuple[str, str]]]]) -> bool:
-    """Return whether any loaded note contains non-whitespace text."""
-    return any(notes_have_text(notes) for _, notes in months)
 
 
 def summarize_month(

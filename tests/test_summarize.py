@@ -8,7 +8,6 @@ from yearly_review.summarize import (
     MonthSummary,
     complete_month_summary,
     format_month_notes,
-    has_note_text,
     load_month_notes,
     render_month_summaries,
     render_month_update,
@@ -73,12 +72,6 @@ class TestLoadMonthNotes:
         assert next(pending) == (1, [("2026-01-03_Sat.md", "earlier")])
         with pytest.raises(FileNotFoundError):
             next(pending)
-
-
-class TestHasNoteText:
-    def test_ignores_blank_notes(self) -> None:
-        assert not has_note_text([(1, [("2026-01-03_Sat.md", " \n")])])
-        assert has_note_text([(1, [("2026-01-03_Sat.md", "hello")])])
 
 
 class TestSummarizeMonth:
