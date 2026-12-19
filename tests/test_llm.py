@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from yearly_review.llm import LanguageModel, build_request_params
+from yearscope.llm import LanguageModel, build_request_params
 
 
 class TestBuildRequestParams:
@@ -60,7 +60,7 @@ class TestLanguageModelComplete:
                 choices=[SimpleNamespace(message=SimpleNamespace(content="  done \n"))]
             )
 
-        monkeypatch.setattr("yearly_review.llm.litellm.completion", fake_completion)
+        monkeypatch.setattr("yearscope.llm.litellm.completion", fake_completion)
         lm = LanguageModel("ollama/qwen3:8b", params={"temperature": 0.2})
 
         result = lm.complete(system="Be faithful.", user="Jan notes")
@@ -81,7 +81,7 @@ class TestLanguageModelComplete:
 
     def test_rejects_empty_choices(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(
-            "yearly_review.llm.litellm.completion",
+            "yearscope.llm.litellm.completion",
             lambda **kwargs: SimpleNamespace(choices=[]),
         )
         lm = LanguageModel("openai/gpt-4o-mini")
@@ -91,7 +91,7 @@ class TestLanguageModelComplete:
 
     def test_rejects_blank_content(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(
-            "yearly_review.llm.litellm.completion",
+            "yearscope.llm.litellm.completion",
             lambda **kwargs: SimpleNamespace(
                 choices=[SimpleNamespace(message=SimpleNamespace(content=" \n"))]
             ),

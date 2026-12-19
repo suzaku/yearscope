@@ -1,7 +1,7 @@
 """On-disk cache of monthly summaries.
 
 Caches are versioned only by the SHA-256 checksum of
-``yearly_review/prompts/month_summary.md``. Editing the year-review prompt or
+``yearscope/prompts/month_summary.md``. Editing the year-review prompt or
 the daily notes does not invalidate them.
 """
 
@@ -15,11 +15,11 @@ def default_cache_dir() -> Path:
     """Return the local directory that stores monthly summary caches.
 
     ``XDG_CACHE_HOME`` is used when set. Otherwise the directory is
-    ``~/.cache/yearly-review/month-summaries``.
+    ``~/.cache/yearscope/month-summaries``.
     """
     configured = os.environ.get("XDG_CACHE_HOME", "").strip()
     root = Path(configured) if configured else Path.home() / ".cache"
-    return root / "yearly-review" / "month-summaries"
+    return root / "yearscope" / "month-summaries"
 
 
 def clear_month_summary_cache(root: Path) -> None:

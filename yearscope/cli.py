@@ -11,16 +11,16 @@ from typing import Any
 
 import click
 
-from yearly_review.cache import (
+from yearscope.cache import (
     MonthSummaryCache,
     clear_month_summary_cache,
     default_cache_dir,
 )
-from yearly_review.llm import CompletesPrompt, LanguageModel, build_request_params
-from yearly_review.notes import group_daily_note_names, list_daily_note_names
-from yearly_review.prompts import month_summary_prompt_checksum
-from yearly_review.review import complete_year_review, render_year_review, review_year
-from yearly_review.summarize import (
+from yearscope.llm import CompletesPrompt, LanguageModel, build_request_params
+from yearscope.notes import group_daily_note_names, list_daily_note_names
+from yearscope.prompts import month_summary_prompt_checksum
+from yearscope.review import complete_year_review, render_year_review, review_year
+from yearscope.summarize import (
     MonthSummary,
     complete_month_summary,
     load_month_notes,
@@ -33,7 +33,7 @@ _PATH = click.Path(path_type=Path, readable=False)
 
 
 @click.command(
-    name="yearly-review",
+    name="yearscope",
     context_settings={"help_option_names": ["-h", "--help"]},
     epilog=(
         "Daily note files start with a YYYY-MM-DD date, like 2026-01-03.md "
@@ -60,7 +60,7 @@ _PATH = click.Path(path_type=Path, readable=False)
     "--model",
     help=(
         "LiteLLM model id, such as openai/gpt-4o-mini or ollama/qwen3:8b. "
-        "Defaults to the YEARLY_REVIEW_MODEL environment variable"
+        "Defaults to the YEARSCOPE_MODEL environment variable"
     ),
 )
 @click.option(
@@ -71,7 +71,7 @@ _PATH = click.Path(path_type=Path, readable=False)
     help=(
         "Session request parameter passed to LiteLLM (VALUE is parsed as JSON "
         "when valid, e.g. reasoning_effort=none or 'extra_body={\"think\": false}'). "
-        "Overrides YEARLY_REVIEW_MODEL_PARAMS and may be repeated"
+        "Overrides YEARSCOPE_MODEL_PARAMS and may be repeated"
     ),
 )
 @click.option(
@@ -161,8 +161,8 @@ def cli(
 
 
 def resolve_model(flag: str | None) -> str | None:
-    """Return the model id from the flag or YEARLY_REVIEW_MODEL."""
-    chosen = (flag or os.environ.get("YEARLY_REVIEW_MODEL", "")).strip()
+    """Return the model id from the flag or YEARSCOPE_MODEL."""
+    chosen = (flag or os.environ.get("YEARSCOPE_MODEL", "")).strip()
     return chosen or None
 
 
@@ -176,14 +176,14 @@ def _parse_param_value(raw: str) -> Any:
 def resolve_request_params(param_flags: Sequence[str] | None = None) -> dict[str, Any]:
     """Resolve session request parameters from env JSON and ``--param`` flags."""
     resolved: dict[str, Any] = {}
-    env_raw = os.environ.get("YEARLY_REVIEW_MODEL_PARAMS", "").strip()
+    env_raw = os.environ.get("YEARSCOPE_MODEL_PARAMS", "").strip()
     if env_raw:
         try:
             loaded = json.loads(env_raw)
         except json.JSONDecodeError as exc:
-            raise ValueError(f"invalid YEARLY_REVIEW_MODEL_PARAMS JSON: {exc}") from exc
+            raise ValueError(f"invalid YEARSCOPE_MODEL_PARAMS JSON: {exc}") from exc
         if not isinstance(loaded, dict):
-            raise ValueError("YEARLY_REVIEW_MODEL_PARAMS must be a JSON object")
+            raise ValueError("YEARSCOPE_MODEL_PARAMS must be a JSON object")
         resolved.update(loaded)
 
     for item in param_flags or ():
@@ -215,7 +215,7 @@ def _open_model(
     model = resolve_model(model_flag)
     if model is None:
         print(
-            "error: pass --model or set YEARLY_REVIEW_MODEL",
+            "error: pass --model or set YEARSCOPE_MODEL",
             file=sys.stderr,
         )
         return None
@@ -333,7 +333,7 @@ def _summarize_months_stream(
 def main(argv: list[str] | None = None) -> int:
     """Parse arguments and run the command, returning its exit code."""
     try:
-        return cli(argv, prog_name="yearly-review", standalone_mode=False)
+        return cli(argv, prog_name="yearscope", standalone_mode=False)
     except click.ClickException as exc:
         exc.show()
         return exc.exit_code

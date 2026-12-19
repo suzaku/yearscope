@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 from pyfakefs.fake_filesystem import FakeFilesystem
 
-from yearly_review.notes import (
+from yearscope.notes import (
     filter_daily_note_names,
     group_daily_note_names,
     list_daily_note_names,

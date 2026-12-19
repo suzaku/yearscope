@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 from pyfakefs.fake_filesystem import FakeFilesystem
 
-from yearly_review.cli import main, resolve_request_params
+from yearscope.cli import main, resolve_request_params
 
 
 class _FakeSummarizer:
@@ -49,8 +49,8 @@ class TestMain:
         output = Path("/out/review.md")
         fake = _FakeSummarizer()
         reviewer = _FakeReviewer()
-        monkeypatch.setattr("yearly_review.cli.complete_month_summary", _model_call(fake))
-        monkeypatch.setattr("yearly_review.cli.complete_year_review", _model_call(reviewer))
+        monkeypatch.setattr("yearscope.cli.complete_month_summary", _model_call(fake))
+        monkeypatch.setattr("yearscope.cli.complete_year_review", _model_call(reviewer))
 
         code = main(["2026", str(folder), "--model", "openai/gpt-4o-mini", "-o", str(output)])
 
@@ -111,8 +111,8 @@ class TestMain:
                 snapshots.append(output.read_text(encoding="utf-8") if output.exists() else "")
                 return super().__call__(year=year, month=month, notes=notes)
 
-        monkeypatch.setattr("yearly_review.cli.complete_month_summary", _model_call(Recording()))
-        monkeypatch.setattr("yearly_review.cli.complete_year_review", _model_call(_FakeReviewer()))
+        monkeypatch.setattr("yearscope.cli.complete_month_summary", _model_call(Recording()))
+        monkeypatch.setattr("yearscope.cli.complete_year_review", _model_call(_FakeReviewer()))
 
         code = main(["2026", "/notes", "--model", "openai/gpt-4o-mini", "-o", str(output)])
 
@@ -134,7 +134,7 @@ class TestMain:
         fs: FakeFilesystem,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        from yearly_review import notes as notes_module
+        from yearscope import notes as notes_module
 
         fs.create_file("/notes/2026-01-03.md", contents="hello", encoding="utf-8")
         fs.create_file("/notes/2026-02-01.md", contents="more", encoding="utf-8")
@@ -151,9 +151,9 @@ class TestMain:
                 seen_at_summarize.append([list(batch) for batch in read_batches])
                 return super().__call__(year=year, month=month, notes=notes)
 
-        monkeypatch.setattr("yearly_review.summarize.read_daily_notes", spy_read)
-        monkeypatch.setattr("yearly_review.cli.complete_month_summary", _model_call(Recording()))
-        monkeypatch.setattr("yearly_review.cli.complete_year_review", _model_call(_FakeReviewer()))
+        monkeypatch.setattr("yearscope.summarize.read_daily_notes", spy_read)
+        monkeypatch.setattr("yearscope.cli.complete_month_summary", _model_call(Recording()))
+        monkeypatch.setattr("yearscope.cli.complete_year_review", _model_call(_FakeReviewer()))
 
         code = main(["2026", "/notes", "--model", "openai/gpt-4o-mini"])
 
@@ -182,7 +182,7 @@ class TestMain:
                     raise KeyboardInterrupt
                 return f"summary of {month}"
 
-        monkeypatch.setattr("yearly_review.cli.complete_month_summary", _model_call(StopAfterFirst()))
+        monkeypatch.setattr("yearscope.cli.complete_month_summary", _model_call(StopAfterFirst()))
 
         code = main(["2026", "/notes", "--model", "openai/gpt-4o-mini"])
 
@@ -219,8 +219,8 @@ class TestMain:
                 seen.append(summaries)
                 return "the year in review"
 
-        monkeypatch.setattr("yearly_review.cli.complete_month_summary", _model_call(_FakeSummarizer()))
-        monkeypatch.setattr("yearly_review.cli.complete_year_review", _model_call(Recording()))
+        monkeypatch.setattr("yearscope.cli.complete_month_summary", _model_call(_FakeSummarizer()))
+        monkeypatch.setattr("yearscope.cli.complete_year_review", _model_call(Recording()))
 
         code = main(["2026", "/notes", "--model", "openai/gpt-4o-mini", "-o", str(output)])
 
@@ -260,8 +260,8 @@ class TestMain:
             def __call__(self, *, year: int, summaries: str) -> str:
                 raise KeyboardInterrupt
 
-        monkeypatch.setattr("yearly_review.cli.complete_month_summary", _model_call(_FakeSummarizer()))
-        monkeypatch.setattr("yearly_review.cli.complete_year_review", _model_call(StopReview()))
+        monkeypatch.setattr("yearscope.cli.complete_month_summary", _model_call(_FakeSummarizer()))
+        monkeypatch.setattr("yearscope.cli.complete_year_review", _model_call(StopReview()))
 
         code = main(["2026", "/notes", "--model", "openai/gpt-4o-mini"])
 
@@ -292,8 +292,8 @@ class TestMain:
             def __call__(self, *, year: int, summaries: str) -> str:
                 raise RuntimeError("network down")
 
-        monkeypatch.setattr("yearly_review.cli.complete_month_summary", _model_call(_FakeSummarizer()))
-        monkeypatch.setattr("yearly_review.cli.complete_year_review", _model_call(Boom()))
+        monkeypatch.setattr("yearscope.cli.complete_month_summary", _model_call(_FakeSummarizer()))
+        monkeypatch.setattr("yearscope.cli.complete_year_review", _model_call(Boom()))
 
         with pytest.raises(RuntimeError, match="network down"):
             main(["2026", "/notes", "--model", "openai/gpt-4o-mini"])
@@ -309,8 +309,8 @@ class TestMain:
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         fs.create_file("/notes/2026-01-03.md", contents="hello", encoding="utf-8")
-        monkeypatch.setattr("yearly_review.cli.complete_month_summary", _model_call(_FakeSummarizer()))
-        monkeypatch.setattr("yearly_review.cli.complete_year_review", _model_call(_FakeReviewer()))
+        monkeypatch.setattr("yearscope.cli.complete_month_summary", _model_call(_FakeSummarizer()))
+        monkeypatch.setattr("yearscope.cli.complete_year_review", _model_call(_FakeReviewer()))
 
         code = main(["2026", "/notes", "--model", "openai/gpt-4o-mini"])
 
@@ -329,14 +329,14 @@ class TestMain:
     ) -> None:
         fs.create_file("/notes/2026-01-03.md", contents="hello", encoding="utf-8")
         seen: list[str] = []
-        monkeypatch.delenv("YEARLY_REVIEW_MODEL", raising=False)
-        monkeypatch.setenv("YEARLY_REVIEW_MODEL", "openai/from-env")
+        monkeypatch.delenv("YEARSCOPE_MODEL", raising=False)
+        monkeypatch.setenv("YEARSCOPE_MODEL", "openai/from-env")
         monkeypatch.setattr(
-            "yearly_review.cli.LanguageModel",
+            "yearscope.cli.LanguageModel",
             lambda model, params=None: seen.append(model) or object(),
         )
-        monkeypatch.setattr("yearly_review.cli.complete_month_summary", _model_call(_FakeSummarizer()))
-        monkeypatch.setattr("yearly_review.cli.complete_year_review", _model_call(_FakeReviewer()))
+        monkeypatch.setattr("yearscope.cli.complete_month_summary", _model_call(_FakeSummarizer()))
+        monkeypatch.setattr("yearscope.cli.complete_year_review", _model_call(_FakeReviewer()))
 
         code = main(["2026", "/notes"])
 
@@ -350,13 +350,13 @@ class TestMain:
     ) -> None:
         fs.create_file("/notes/2026-01-03.md", contents="hello", encoding="utf-8")
         seen: list[str] = []
-        monkeypatch.setenv("YEARLY_REVIEW_MODEL", "openai/from-env")
+        monkeypatch.setenv("YEARSCOPE_MODEL", "openai/from-env")
         monkeypatch.setattr(
-            "yearly_review.cli.LanguageModel",
+            "yearscope.cli.LanguageModel",
             lambda model, params=None: seen.append(model) or object(),
         )
-        monkeypatch.setattr("yearly_review.cli.complete_month_summary", _model_call(_FakeSummarizer()))
-        monkeypatch.setattr("yearly_review.cli.complete_year_review", _model_call(_FakeReviewer()))
+        monkeypatch.setattr("yearscope.cli.complete_month_summary", _model_call(_FakeSummarizer()))
+        monkeypatch.setattr("yearscope.cli.complete_year_review", _model_call(_FakeReviewer()))
 
         code = main(["2026", "/notes", "--model", "openai/from-flag"])
 
@@ -370,13 +370,13 @@ class TestMain:
     ) -> None:
         fs.create_file("/notes/2026-01-03.md", contents="hello", encoding="utf-8")
         seen: list[tuple[str, object]] = []
-        monkeypatch.setenv("YEARLY_REVIEW_MODEL_PARAMS", '{"temperature": 0.5}')
+        monkeypatch.setenv("YEARSCOPE_MODEL_PARAMS", '{"temperature": 0.5}')
         monkeypatch.setattr(
-            "yearly_review.cli.LanguageModel",
+            "yearscope.cli.LanguageModel",
             lambda model, params=None: seen.append((model, params)) or object(),
         )
-        monkeypatch.setattr("yearly_review.cli.complete_month_summary", _model_call(_FakeSummarizer()))
-        monkeypatch.setattr("yearly_review.cli.complete_year_review", _model_call(_FakeReviewer()))
+        monkeypatch.setattr("yearscope.cli.complete_month_summary", _model_call(_FakeSummarizer()))
+        monkeypatch.setattr("yearscope.cli.complete_year_review", _model_call(_FakeReviewer()))
 
         code = main(
             [
@@ -418,12 +418,12 @@ class TestMain:
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         fs.create_file("/notes/2026-01-03.md", contents="hello", encoding="utf-8")
-        monkeypatch.delenv("YEARLY_REVIEW_MODEL", raising=False)
+        monkeypatch.delenv("YEARSCOPE_MODEL", raising=False)
 
         code = main(["2026", "/notes"])
 
         assert code == 2
-        assert "YEARLY_REVIEW_MODEL" in capsys.readouterr().err
+        assert "YEARSCOPE_MODEL" in capsys.readouterr().err
 
     def test_does_nothing_when_notes_are_blank(
         self,
@@ -433,13 +433,13 @@ class TestMain:
     ) -> None:
         fs.create_file("/notes/2026-01-03.md", contents=" \n", encoding="utf-8")
         output = Path("/out/review.md")
-        monkeypatch.delenv("YEARLY_REVIEW_MODEL", raising=False)
+        monkeypatch.delenv("YEARSCOPE_MODEL", raising=False)
 
         def fail() -> None:
             raise AssertionError("model should not be built")
 
-        monkeypatch.setattr("yearly_review.cli.complete_month_summary", fail)
-        monkeypatch.setattr("yearly_review.cli.complete_year_review", fail)
+        monkeypatch.setattr("yearscope.cli.complete_month_summary", fail)
+        monkeypatch.setattr("yearscope.cli.complete_year_review", fail)
 
         code = main(["2026", "/notes", "-o", str(output)])
 
@@ -469,8 +469,8 @@ class TestMain:
     ) -> None:
         fs.create_file("/notes/2026-01-03_Sat.md", contents="hello", encoding="utf-8")
         fs.create_file("/notes/2026-01-04.md", contents="official", encoding="utf-8")
-        monkeypatch.setattr("yearly_review.cli.complete_month_summary", _model_call(_FakeSummarizer()))
-        monkeypatch.setattr("yearly_review.cli.complete_year_review", _model_call(_FakeReviewer()))
+        monkeypatch.setattr("yearscope.cli.complete_month_summary", _model_call(_FakeSummarizer()))
+        monkeypatch.setattr("yearscope.cli.complete_year_review", _model_call(_FakeReviewer()))
 
         code = main(["2026", "/notes", "--model", "openai/gpt-4o-mini"])
 
@@ -490,7 +490,7 @@ class TestMain:
             def __call__(self, *, year: int, month: str, notes: str) -> str:
                 raise RuntimeError("network down")
 
-        monkeypatch.setattr("yearly_review.cli.complete_month_summary", _model_call(Boom()))
+        monkeypatch.setattr("yearscope.cli.complete_month_summary", _model_call(Boom()))
 
         with pytest.raises(RuntimeError, match="network down"):
             main(["2026", "/notes", "--model", "openai/gpt-4o-mini"])
@@ -537,11 +537,11 @@ class TestMain:
     ) -> None:
         fs.create_file("/notes/2026-01-03.md", contents="hello", encoding="utf-8")
         fs.create_file("/notes/2026-03-01.md", contents="garden", encoding="utf-8")
-        monkeypatch.setattr("yearly_review.cli.default_cache_dir", lambda: Path("/cache"))
+        monkeypatch.setattr("yearscope.cli.default_cache_dir", lambda: Path("/cache"))
         fake = _FakeSummarizer()
         reviewer = _FakeReviewer()
-        monkeypatch.setattr("yearly_review.cli.complete_month_summary", _model_call(fake))
-        monkeypatch.setattr("yearly_review.cli.complete_year_review", _model_call(reviewer))
+        monkeypatch.setattr("yearscope.cli.complete_month_summary", _model_call(fake))
+        monkeypatch.setattr("yearscope.cli.complete_year_review", _model_call(reviewer))
 
         assert main(["2026", "/notes", "--model", "openai/gpt-4o-mini"]) == 0
         first = capsys.readouterr()
@@ -567,11 +567,11 @@ class TestMain:
     ) -> None:
         fs.create_file("/notes/2026-01-03.md", contents="hello", encoding="utf-8")
         fs.create_file("/notes/2026-02-01.md", contents="more", encoding="utf-8")
-        monkeypatch.setattr("yearly_review.cli.default_cache_dir", lambda: Path("/cache"))
+        monkeypatch.setattr("yearscope.cli.default_cache_dir", lambda: Path("/cache"))
         fake = _FakeSummarizer()
-        monkeypatch.setattr("yearly_review.cli.complete_month_summary", _model_call(fake))
+        monkeypatch.setattr("yearscope.cli.complete_month_summary", _model_call(fake))
         monkeypatch.setattr(
-            "yearly_review.cli.complete_year_review", _model_call(_FakeReviewer())
+            "yearscope.cli.complete_year_review", _model_call(_FakeReviewer())
         )
 
         assert main(["2026", "/notes", "--model", "openai/gpt-4o-mini"]) == 0
@@ -589,12 +589,12 @@ class TestMain:
         fs.create_file("/notes/2026-01-03.md", contents="hello", encoding="utf-8")
         fs.create_dir("/out")
         output = Path("/out/review.md")
-        monkeypatch.setattr("yearly_review.cli.default_cache_dir", lambda: Path("/cache"))
+        monkeypatch.setattr("yearscope.cli.default_cache_dir", lambda: Path("/cache"))
         monkeypatch.setattr(
-            "yearly_review.cli.complete_month_summary", _model_call(_FakeSummarizer())
+            "yearscope.cli.complete_month_summary", _model_call(_FakeSummarizer())
         )
         monkeypatch.setattr(
-            "yearly_review.cli.complete_year_review", _model_call(_FakeReviewer())
+            "yearscope.cli.complete_year_review", _model_call(_FakeReviewer())
         )
         assert main(["2026", "/notes", "--model", "openai/gpt-4o-mini", "-o", str(output)]) == 0
 
@@ -606,7 +606,7 @@ class TestMain:
                 snapshots.append(output.read_text(encoding="utf-8"))
                 return super().__call__(year=year, month=month, notes=notes)
 
-        monkeypatch.setattr("yearly_review.cli.complete_month_summary", _model_call(Recording()))
+        monkeypatch.setattr("yearscope.cli.complete_month_summary", _model_call(Recording()))
 
         assert main(["2026", "/notes", "--model", "openai/gpt-4o-mini", "-o", str(output)]) == 0
 
@@ -623,15 +623,15 @@ class TestMain:
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         fs.create_file("/notes/2026-01-03.md", contents="hello", encoding="utf-8")
-        monkeypatch.setattr("yearly_review.cli.default_cache_dir", lambda: Path("/cache"))
+        monkeypatch.setattr("yearscope.cli.default_cache_dir", lambda: Path("/cache"))
         monkeypatch.setattr(
-            "yearly_review.cli.month_summary_prompt_checksum", lambda: "month-prompt"
+            "yearscope.cli.month_summary_prompt_checksum", lambda: "month-prompt"
         )
         monkeypatch.setattr(
-            "yearly_review.cli.complete_month_summary", _model_call(_FakeSummarizer())
+            "yearscope.cli.complete_month_summary", _model_call(_FakeSummarizer())
         )
         monkeypatch.setattr(
-            "yearly_review.cli.complete_year_review", _model_call(_FakeReviewer())
+            "yearscope.cli.complete_year_review", _model_call(_FakeReviewer())
         )
 
         assert main(["2026", "/notes", "--model", "openai/gpt-4o-mini"]) == 0
@@ -648,16 +648,16 @@ class TestMain:
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         fs.create_file("/notes/2026-01-03.md", contents="hello", encoding="utf-8")
-        monkeypatch.setattr("yearly_review.cli.default_cache_dir", lambda: Path("/cache"))
+        monkeypatch.setattr("yearscope.cli.default_cache_dir", lambda: Path("/cache"))
         versions = iter(["v1", "v2"])
         monkeypatch.setattr(
-            "yearly_review.cli.month_summary_prompt_checksum",
+            "yearscope.cli.month_summary_prompt_checksum",
             lambda: next(versions),
         )
         fake = _FakeSummarizer()
-        monkeypatch.setattr("yearly_review.cli.complete_month_summary", _model_call(fake))
+        monkeypatch.setattr("yearscope.cli.complete_month_summary", _model_call(fake))
         monkeypatch.setattr(
-            "yearly_review.cli.complete_year_review", _model_call(_FakeReviewer())
+            "yearscope.cli.complete_year_review", _model_call(_FakeReviewer())
         )
 
         assert main(["2026", "/notes", "--model", "openai/gpt-4o-mini"]) == 0
@@ -675,14 +675,14 @@ class TestMain:
     ) -> None:
         fs.create_file("/notes/2026-01-03.md", contents="hello", encoding="utf-8")
         fs.create_file("/cache/month-prompt/leftover.txt", contents="stale", encoding="utf-8")
-        monkeypatch.setattr("yearly_review.cli.default_cache_dir", lambda: Path("/cache"))
+        monkeypatch.setattr("yearscope.cli.default_cache_dir", lambda: Path("/cache"))
         monkeypatch.setattr(
-            "yearly_review.cli.month_summary_prompt_checksum", lambda: "month-prompt"
+            "yearscope.cli.month_summary_prompt_checksum", lambda: "month-prompt"
         )
         fake = _FakeSummarizer()
-        monkeypatch.setattr("yearly_review.cli.complete_month_summary", _model_call(fake))
+        monkeypatch.setattr("yearscope.cli.complete_month_summary", _model_call(fake))
         monkeypatch.setattr(
-            "yearly_review.cli.complete_year_review", _model_call(_FakeReviewer())
+            "yearscope.cli.complete_year_review", _model_call(_FakeReviewer())
         )
 
         assert main(["2026", "/notes", "--model", "openai/gpt-4o-mini"]) == 0
@@ -701,7 +701,7 @@ class TestMain:
     ) -> None:
         fs.create_dir("/notes")
         fs.create_file("/cache/old/2026/01.json", contents="{}", encoding="utf-8")
-        monkeypatch.setattr("yearly_review.cli.default_cache_dir", lambda: Path("/cache"))
+        monkeypatch.setattr("yearscope.cli.default_cache_dir", lambda: Path("/cache"))
 
         code = main(["2026", "/notes", "--clear-cache"])
 
@@ -714,7 +714,7 @@ class TestResolveRequestParams:
     def test_parses_cli_json_and_string_values(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.delenv("YEARLY_REVIEW_MODEL_PARAMS", raising=False)
+        monkeypatch.delenv("YEARSCOPE_MODEL_PARAMS", raising=False)
         params = resolve_request_params(
             [
                 "reasoning_effort=none",
@@ -732,23 +732,23 @@ class TestResolveRequestParams:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setenv(
-            "YEARLY_REVIEW_MODEL_PARAMS",
+            "YEARSCOPE_MODEL_PARAMS",
             '{"temperature": 0.7, "max_tokens": 500}',
         )
         params = resolve_request_params(["temperature=0.1"])
         assert params == {"temperature": 0.1, "max_tokens": 500}
 
     def test_rejects_invalid_env_json(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setenv("YEARLY_REVIEW_MODEL_PARAMS", "{bad")
-        with pytest.raises(ValueError, match="YEARLY_REVIEW_MODEL_PARAMS"):
+        monkeypatch.setenv("YEARSCOPE_MODEL_PARAMS", "{bad")
+        with pytest.raises(ValueError, match="YEARSCOPE_MODEL_PARAMS"):
             resolve_request_params([])
 
     def test_rejects_non_object_env_json(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setenv("YEARLY_REVIEW_MODEL_PARAMS", "[1, 2]")
+        monkeypatch.setenv("YEARSCOPE_MODEL_PARAMS", "[1, 2]")
         with pytest.raises(ValueError, match="must be a JSON object"):
             resolve_request_params([])
 
     def test_rejects_invalid_param_syntax(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.delenv("YEARLY_REVIEW_MODEL_PARAMS", raising=False)
+        monkeypatch.delenv("YEARSCOPE_MODEL_PARAMS", raising=False)
         with pytest.raises(ValueError, match="expected KEY=VALUE"):
             resolve_request_params(["no-equals"])

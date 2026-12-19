@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 from pyfakefs.fake_filesystem import FakeFilesystem
 
-from yearly_review.summarize import (
+from yearscope.summarize import (
     MONTH_SUMMARY_SYSTEM_PROMPT,
     MonthSummary,
     complete_month_summary,

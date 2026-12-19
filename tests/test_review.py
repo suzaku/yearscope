@@ -1,13 +1,13 @@
 import pytest
 
-from yearly_review.review import (
+from yearscope.review import (
     YEAR_REVIEW_SYSTEM_PROMPT,
     complete_year_review,
     format_month_summaries,
     render_year_review,
     review_year,
 )
-from yearly_review.summarize import MonthSummary, render_month_summaries
+from yearscope.summarize import MonthSummary, render_month_summaries
 
 
 class _FakeReviewer:

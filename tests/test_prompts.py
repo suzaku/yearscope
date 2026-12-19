@@ -3,7 +3,7 @@ from importlib.resources import files
 
 import pytest
 
-from yearly_review.prompts import (
+from yearscope.prompts import (
     MONTH_SUMMARY_SYSTEM_PROMPT,
     YEAR_REVIEW_SYSTEM_PROMPT,
     month_summary_prompt_checksum,
@@ -43,14 +43,14 @@ class TestReadPrompt:
 
     def test_strips_surrounding_whitespace(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(
-            "yearly_review.prompts.files",
+            "yearscope.prompts.files",
             lambda package: _PromptRoot("\n  keep this\n"),
         )
         assert read_prompt("custom.md") == "keep this"
 
     def test_rejects_an_empty_file(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(
-            "yearly_review.prompts.files",
+            "yearscope.prompts.files",
             lambda package: _PromptRoot(" \n\t"),
         )
         with pytest.raises(ValueError, match="blank.md"):
@@ -63,8 +63,8 @@ class TestReadPrompt:
 
 class TestMonthSummaryPromptChecksum:
     def test_matches_the_packaged_month_summary_file(self) -> None:
-        month_summary = files("yearly_review.prompts").joinpath("month_summary.md").read_bytes()
-        year_review = files("yearly_review.prompts").joinpath("year_review.md").read_bytes()
+        month_summary = files("yearscope.prompts").joinpath("month_summary.md").read_bytes()
+        year_review = files("yearscope.prompts").joinpath("year_review.md").read_bytes()
 
         assert month_summary_prompt_checksum() == hashlib.sha256(month_summary).hexdigest()
         assert month_summary_prompt_checksum() != hashlib.sha256(year_review).hexdigest()
@@ -73,8 +73,8 @@ class TestMonthSummaryPromptChecksum:
         def fail(package: str) -> object:
             raise AssertionError(f"reread prompt files via {package}")
 
-        monkeypatch.setattr("yearly_review.prompts.files", fail)
+        monkeypatch.setattr("yearscope.prompts.files", fail)
 
         assert month_summary_prompt_checksum() == hashlib.sha256(
-            files("yearly_review.prompts").joinpath("month_summary.md").read_bytes()
+            files("yearscope.prompts").joinpath("month_summary.md").read_bytes()
         ).hexdigest()

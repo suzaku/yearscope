@@ -2,7 +2,7 @@
 
 The year-review pass consumes these summaries instead of the original notes,
 so each summary has to keep the details a later pass would otherwise lose.
-The system prompt is yearly_review/prompts/month_summary.md.
+The system prompt is yearscope/prompts/month_summary.md.
 """
 
 import calendar
@@ -11,9 +11,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
-from yearly_review.llm import CompletesPrompt
-from yearly_review.notes import read_daily_notes
-from yearly_review.prompts import MONTH_SUMMARY_SYSTEM_PROMPT
+from yearscope.llm import CompletesPrompt
+from yearscope.notes import read_daily_notes
+from yearscope.prompts import MONTH_SUMMARY_SYSTEM_PROMPT
 
 
 class SummarizesMonth(Protocol):

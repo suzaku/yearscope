@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 from pyfakefs.fake_filesystem import FakeFilesystem
 
-from yearly_review.cache import (
+from yearscope.cache import (
     MonthSummaryCache,
     clear_month_summary_cache,
     default_cache_dir,
@@ -13,19 +13,19 @@ from yearly_review.cache import (
 class TestDefaultCacheDir:
     def test_uses_xdg_cache_home(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("XDG_CACHE_HOME", "/xdg-cache")
-        assert default_cache_dir() == Path("/xdg-cache/yearly-review/month-summaries")
+        assert default_cache_dir() == Path("/xdg-cache/yearscope/month-summaries")
 
     def test_falls_back_to_the_home_cache_directory(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
-        monkeypatch.setattr("yearly_review.cache.Path.home", lambda: Path("/home/satoru"))
-        assert default_cache_dir() == Path("/home/satoru/.cache/yearly-review/month-summaries")
+        monkeypatch.setattr("yearscope.cache.Path.home", lambda: Path("/home/satoru"))
+        assert default_cache_dir() == Path("/home/satoru/.cache/yearscope/month-summaries")
 
     def test_ignores_a_blank_xdg_cache_home(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("XDG_CACHE_HOME", "  ")
-        monkeypatch.setattr("yearly_review.cache.Path.home", lambda: Path("/home/satoru"))
-        assert default_cache_dir() == Path("/home/satoru/.cache/yearly-review/month-summaries")
+        monkeypatch.setattr("yearscope.cache.Path.home", lambda: Path("/home/satoru"))
+        assert default_cache_dir() == Path("/home/satoru/.cache/yearscope/month-summaries")
 
 
 class TestMonthSummaryCacheGet:

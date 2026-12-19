@@ -1,16 +1,16 @@
 """Second pass of the yearly review: draft a year review from monthly summaries.
 
 The year-review pass reads those summaries, not the original notes.
-The system prompt is yearly_review/prompts/year_review.md.
+The system prompt is yearscope/prompts/year_review.md.
 """
 
 import calendar
 from collections.abc import Sequence
 from typing import Protocol
 
-from yearly_review.llm import CompletesPrompt
-from yearly_review.prompts import YEAR_REVIEW_SYSTEM_PROMPT
-from yearly_review.summarize import MonthSummary
+from yearscope.llm import CompletesPrompt
+from yearscope.prompts import YEAR_REVIEW_SYSTEM_PROMPT
+from yearscope.summarize import MonthSummary
 
 
 class ReviewsYear(Protocol):

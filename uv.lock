@@ -1631,7 +1631,7 @@ wheels = [
 ]
 
 [[package]]
-name = "yearly-review"
+name = "yearscope"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [

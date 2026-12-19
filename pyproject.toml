@@ -1,5 +1,5 @@
 [project]
-name = "yearly-review"
+name = "yearscope"
 version = "0.1.0"
 description = "Summarize each month of daily notes and draft a year review"
 readme = "README.md"
@@ -11,7 +11,7 @@ dependencies = [
 ]
 
 [project.scripts]
-yearly-review = "yearly_review.cli:main"
+yearscope = "yearscope.cli:main"
 
 [dependency-groups]
 dev = [
