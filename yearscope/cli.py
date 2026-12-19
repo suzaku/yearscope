@@ -1,12 +1,12 @@
 """Command-line interface for a year review of daily notes."""
 
 import calendar
-from collections.abc import Mapping, Sequence
-from functools import partial
 import json
 import os
-from pathlib import Path
 import sys
+from collections.abc import Mapping, Sequence
+from functools import partial
+from pathlib import Path
 from typing import Any
 
 import click

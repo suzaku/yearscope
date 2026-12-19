@@ -5,10 +5,10 @@ Caches are versioned only by the SHA-256 checksum of
 the daily notes does not invalidate them.
 """
 
-from dataclasses import dataclass
 import os
-from pathlib import Path
 import shutil
+from dataclasses import dataclass
+from pathlib import Path
 
 
 def default_cache_dir() -> Path:

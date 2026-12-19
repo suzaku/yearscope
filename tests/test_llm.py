@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+from typing import Self
 
 import pytest
 
@@ -32,7 +33,7 @@ def _patch_openai(
             calls.append(kwargs)
             return response
 
-        def __enter__(self) -> "FakeClient":
+        def __enter__(self) -> Self:
             return self
 
         def __exit__(self, *args: object) -> None:
@@ -209,7 +210,7 @@ class TestLanguageModelComplete:
                     )
                 return _response("done")
 
-            def __enter__(self) -> "FakeClient":
+            def __enter__(self) -> Self:
                 return self
 
             def __exit__(self, *args: object) -> None:
@@ -243,7 +244,7 @@ class TestLanguageModelComplete:
                     ]
                 )
 
-            def __enter__(self) -> "FakeClient":
+            def __enter__(self) -> Self:
                 return self
 
             def __exit__(self, *args: object) -> None:
@@ -294,7 +295,7 @@ class TestLanguageModelComplete:
             def _create(self, **kwargs: object) -> object:
                 raise OpenAIError("connection failed")
 
-            def __enter__(self) -> "FakeClient":
+            def __enter__(self) -> Self:
                 return self
 
             def __exit__(self, *args: object) -> None:

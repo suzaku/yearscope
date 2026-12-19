@@ -641,10 +641,12 @@ class TestMain:
         assert main(["2026", "/notes", "--model", "openai/gpt-4o-mini", "-o", str(output)]) == 0
 
         assert snapshots == [
-            "# 2026 monthly summaries\n"
-            "\n"
-            "## January\n"
-            "summary of January\n"
+            (
+                "# 2026 monthly summaries\n"
+                "\n"
+                "## January\n"
+                "summary of January\n"
+            )
         ]
 
     def test_versions_the_cache_by_the_month_summary_prompt_checksum(

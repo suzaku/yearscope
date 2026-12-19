@@ -1,8 +1,8 @@
 """OpenAI-compatible and Anthropic clients for single-turn text completions."""
 
+import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-import os
 from typing import Any, Protocol
 
 from anthropic import Anthropic, AnthropicError
@@ -122,8 +122,7 @@ def _anthropic_base_url(url: str | None) -> str | None:
     if url is None:
         return None
     trimmed = url.rstrip("/")
-    if trimmed.endswith("/v1"):
-        trimmed = trimmed[: -len("/v1")]
+    trimmed = trimmed.removesuffix("/v1")
     return trimmed or None
 
 

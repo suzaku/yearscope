@@ -38,6 +38,7 @@ yearscope = "yearscope.cli:main"
 dev = [
     "pyfakefs>=6.3.2",
     "pytest>=9.2.0",
+    "ruff>=0.17.8",
 ]
 
 [build-system]
@@ -55,3 +56,6 @@ exclude = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+
+[tool.ruff]
+target-version = "py312"

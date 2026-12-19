@@ -6,6 +6,7 @@ from datetime import date
 from itertools import groupby
 from pathlib import Path
 
+
 def filter_daily_note_names(names: Iterable[str], year: int) -> list[str]:
     """Return daily note filenames from ``names`` that belong to ``year``.
 

@@ -5,8 +5,8 @@ either does nothing or makes the request fail, so the default is chosen from
 the model id and which API will receive it.
 """
 
-from collections.abc import Mapping
 import re
+from collections.abc import Mapping
 from typing import Any
 
 _CLAUDE_ID = re.compile(
