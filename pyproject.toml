@@ -20,9 +20,10 @@ classifiers = [
     "Topic :: Text Processing :: General",
 ]
 dependencies = [
+    "anthropic>=2.23.0",
     "click>=8.5.1",
-    "httpx[socks]>=0.29.0",
-    "litellm>=1.114.1",
+    "httpx2[socks]>=2.18.1",
+    "openai>=2.0.0",
 ]
 
 [project.urls]

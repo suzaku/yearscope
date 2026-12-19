@@ -38,8 +38,9 @@ _PATH = click.Path(path_type=Path, readable=False)
     epilog=(
         "Daily note files start with a YYYY-MM-DD date, like 2026-01-03.md "
         "or 2026-01-03_Sat.md. Text after the date is ignored. "
-        "Each month is summarized with LiteLLM (thinking disabled by default) "
-        "and written as soon as it is done, so a run can be stopped after the "
+        "Each month is summarized with a chat model, with thinking disabled "
+        "when that model allows it, and written as soon as it is done, so a run "
+        "can be stopped after the "
         "first few months. Monthly summaries are cached as local files, versioned "
         "by the checksum of the month-summary prompt, so editing the year-review "
         "prompt does not rerun them. When every month is summarized, those "
@@ -59,8 +60,16 @@ _PATH = click.Path(path_type=Path, readable=False)
 @click.option(
     "--model",
     help=(
-        "LiteLLM model id, such as openai/gpt-4o-mini or ollama/qwen3:8b. "
-        "Defaults to the YEARSCOPE_MODEL environment variable"
+        "Model id, such as gpt-4o-mini, anthropic/claude-sonnet-5, "
+        "or ollama/qwen4:35b-a3b. Defaults to the YEARSCOPE_MODEL environment variable"
+    ),
+)
+@click.option(
+    "--base-url",
+    help=(
+        "API base URL. Defaults to YEARSCOPE_BASE_URL. An ollama/ model "
+        "id uses http://localhost:11434/v1 when this is unset. Otherwise the "
+        "OpenAI SDK uses OPENAI_BASE_URL or the OpenAI API"
     ),
 )
 @click.option(
@@ -69,9 +78,9 @@ _PATH = click.Path(path_type=Path, readable=False)
     multiple=True,
     metavar="KEY=VALUE",
     help=(
-        "Session request parameter passed to LiteLLM (VALUE is parsed as JSON "
-        "when valid, e.g. reasoning_effort=none or 'extra_body={\"think\": false}'). "
-        "Overrides YEARSCOPE_MODEL_PARAMS and may be repeated"
+        "Chat completion parameter (VALUE is parsed as JSON when valid, "
+        "e.g. temperature=0.2 or reasoning_effort=low). Overrides the "
+        "default thinking control, YEARSCOPE_MODEL_PARAMS, and may be repeated"
     ),
 )
 @click.option(
@@ -92,6 +101,7 @@ def cli(
     year: int,
     folder: Path,
     model: str | None,
+    base_url: str | None,
     params: tuple[str, ...],
     output: Path | None,
     clear_cache: bool,
@@ -136,6 +146,7 @@ def cli(
             groups,
             model,
             request_params,
+            base_url,
             output,
             cache,
         )
@@ -163,6 +174,12 @@ def cli(
 def resolve_model(flag: str | None) -> str | None:
     """Return the model id from the flag or YEARSCOPE_MODEL."""
     chosen = (flag or os.environ.get("YEARSCOPE_MODEL", "")).strip()
+    return chosen or None
+
+
+def resolve_base_url(flag: str | None) -> str | None:
+    """Return the API base URL from the flag or YEARSCOPE_BASE_URL."""
+    chosen = (flag or os.environ.get("YEARSCOPE_BASE_URL", "")).strip()
     return chosen or None
 
 
@@ -210,6 +227,7 @@ def _report_month(month: int, count: int, *, cached: bool = False) -> None:
 def _open_model(
     model_flag: str | None,
     request_params: Mapping[str, Any],
+    base_url_flag: str | None,
 ) -> CompletesPrompt | None:
     """Open the session model, or print an error and return None."""
     model = resolve_model(model_flag)
@@ -219,7 +237,11 @@ def _open_model(
             file=sys.stderr,
         )
         return None
-    return LanguageModel(model=model, params=dict(request_params))
+    return LanguageModel(
+        model=model,
+        params=dict(request_params),
+        base_url=resolve_base_url(base_url_flag),
+    )
 
 
 def _write_summary_text(output: Path | None, text: str, *, first: bool) -> None:
@@ -259,6 +281,7 @@ def _summarize_months_stream(
     groups: Sequence[tuple[int, Sequence[str]]],
     model_flag: str | None,
     request_params: Mapping[str, Any],
+    base_url_flag: str | None,
     output: Path | None,
     cache: MonthSummaryCache,
 ) -> tuple[int, list[MonthSummary]]:
@@ -291,7 +314,7 @@ def _summarize_months_stream(
         cached = cache.get(year, month)
         try:
             if lm is None:
-                lm = _open_model(model_flag, request_params)
+                lm = _open_model(model_flag, request_params, base_url_flag)
                 if lm is None:
                     return 2, summaries
             if cached is not None:

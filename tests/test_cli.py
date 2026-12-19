@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 from pyfakefs.fake_filesystem import FakeFilesystem
 
-from yearscope.cli import main, resolve_request_params
+from yearscope.cli import main, resolve_base_url, resolve_request_params
 
 
 class _FakeSummarizer:
@@ -333,7 +333,7 @@ class TestMain:
         monkeypatch.setenv("YEARSCOPE_MODEL", "openai/from-env")
         monkeypatch.setattr(
             "yearscope.cli.LanguageModel",
-            lambda model, params=None: seen.append(model) or object(),
+            lambda model, params=None, base_url=None: seen.append(model) or object(),
         )
         monkeypatch.setattr("yearscope.cli.complete_month_summary", _model_call(_FakeSummarizer()))
         monkeypatch.setattr("yearscope.cli.complete_year_review", _model_call(_FakeReviewer()))
@@ -353,7 +353,7 @@ class TestMain:
         monkeypatch.setenv("YEARSCOPE_MODEL", "openai/from-env")
         monkeypatch.setattr(
             "yearscope.cli.LanguageModel",
-            lambda model, params=None: seen.append(model) or object(),
+            lambda model, params=None, base_url=None: seen.append(model) or object(),
         )
         monkeypatch.setattr("yearscope.cli.complete_month_summary", _model_call(_FakeSummarizer()))
         monkeypatch.setattr("yearscope.cli.complete_year_review", _model_call(_FakeReviewer()))
@@ -373,7 +373,7 @@ class TestMain:
         monkeypatch.setenv("YEARSCOPE_MODEL_PARAMS", '{"temperature": 0.5}')
         monkeypatch.setattr(
             "yearscope.cli.LanguageModel",
-            lambda model, params=None: seen.append((model, params)) or object(),
+            lambda model, params=None, base_url=None: seen.append((model, params)) or object(),
         )
         monkeypatch.setattr("yearscope.cli.complete_month_summary", _model_call(_FakeSummarizer()))
         monkeypatch.setattr("yearscope.cli.complete_year_review", _model_call(_FakeReviewer()))
@@ -398,6 +398,36 @@ class TestMain:
                 {"temperature": 0.2, "extra_body": {"think": False}},
             )
         ]
+
+    def test_passes_base_url_to_the_language_model(
+        self,
+        fs: FakeFilesystem,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        fs.create_file("/notes/2026-01-03.md", contents="hello", encoding="utf-8")
+        seen: list[tuple[str, str | None]] = []
+        monkeypatch.delenv("YEARSCOPE_BASE_URL", raising=False)
+        monkeypatch.setattr(
+            "yearscope.cli.LanguageModel",
+            lambda model, params=None, base_url=None: seen.append((model, base_url))
+            or object(),
+        )
+        monkeypatch.setattr("yearscope.cli.complete_month_summary", _model_call(_FakeSummarizer()))
+        monkeypatch.setattr("yearscope.cli.complete_year_review", _model_call(_FakeReviewer()))
+
+        code = main(
+            [
+                "2026",
+                "/notes",
+                "--model",
+                "qwen3:8b",
+                "--base-url",
+                "http://127.0.0.1:11434/v1",
+            ]
+        )
+
+        assert code == 0
+        assert seen == [("qwen3:8b", "http://127.0.0.1:11434/v1")]
 
     def test_rejects_invalid_param_flag(
         self,
@@ -752,3 +782,18 @@ class TestResolveRequestParams:
         monkeypatch.delenv("YEARSCOPE_MODEL_PARAMS", raising=False)
         with pytest.raises(ValueError, match="expected KEY=VALUE"):
             resolve_request_params(["no-equals"])
+
+
+class TestResolveBaseUrl:
+    def test_prefers_the_flag(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("YEARSCOPE_BASE_URL", "http://from-env/v1")
+        assert resolve_base_url("http://from-flag/v1") == "http://from-flag/v1"
+
+    def test_reads_the_environment(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("YEARSCOPE_BASE_URL", " http://from-env/v1 ")
+        assert resolve_base_url(None) == "http://from-env/v1"
+
+    def test_returns_none_when_unset(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.delenv("YEARSCOPE_BASE_URL", raising=False)
+        assert resolve_base_url(None) is None
+        assert resolve_base_url("  ") is None
