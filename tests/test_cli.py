@@ -129,6 +129,25 @@ class TestMain:
         assert "## February\nsummary of February\n" in text
         assert "# 2026 year review\n" in text
 
+    def test_creates_missing_output_parent_directories(
+        self,
+        fs: FakeFilesystem,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        fs.create_file("/notes/2026-01-03.md", contents="hello", encoding="utf-8")
+        output = Path("/out/nested/review.md")
+        monkeypatch.setattr(
+            "yearscope.cli.complete_month_summary", _model_call(_FakeSummarizer())
+        )
+        monkeypatch.setattr(
+            "yearscope.cli.complete_year_review", _model_call(_FakeReviewer())
+        )
+
+        code = main(["2026", "/notes", "--model", "openai/gpt-4o-mini", "-o", str(output)])
+
+        assert code == 0
+        assert output.is_file()
+
     def test_reads_each_month_only_when_ready_to_summarize(
         self,
         fs: FakeFilesystem,

@@ -249,6 +249,7 @@ def _write_summary_text(output: Path | None, text: str, *, first: bool) -> None:
         sys.stdout.write(text)
         sys.stdout.flush()
         return
+    output.parent.mkdir(parents=True, exist_ok=True)
     with output.open("w" if first else "a", encoding="utf-8") as sink:
         sink.write(text)
 
