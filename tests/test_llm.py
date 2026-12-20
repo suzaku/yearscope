@@ -12,10 +12,45 @@ from yearscope.llm import (
 )
 
 
-def _response(content: object) -> SimpleNamespace:
-    return SimpleNamespace(
-        choices=[SimpleNamespace(message=SimpleNamespace(content=content))]
-    )
+class _AnthropicStream:
+    def __init__(self, parts: list[str], *, tokens: int | None) -> None:
+        self._parts = parts
+        self._tokens = tokens
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        return None
+
+    @property
+    def text_stream(self) -> list[str]:
+        return self._parts
+
+    def get_final_message(self) -> SimpleNamespace:
+        return SimpleNamespace(
+            usage=None
+            if self._tokens is None
+            else SimpleNamespace(output_tokens=self._tokens),
+            content=[SimpleNamespace(type="text", text="".join(self._parts))],
+        )
+
+
+def _response(content: object, *, tokens: int | None = None) -> list[SimpleNamespace]:
+    chunks = [
+        SimpleNamespace(
+            choices=[SimpleNamespace(delta=SimpleNamespace(content=content))],
+            usage=None,
+        )
+    ]
+    if tokens is not None:
+        chunks.append(
+            SimpleNamespace(
+                choices=[],
+                usage=SimpleNamespace(completion_tokens=tokens),
+            )
+        )
+    return chunks
 
 
 def _patch_openai(
@@ -27,7 +62,9 @@ def _patch_openai(
     class FakeClient:
         def __init__(self, **kwargs: object) -> None:
             constructed.append(kwargs)
-            self.chat = SimpleNamespace(completions=SimpleNamespace(create=self._create))
+            self.chat = SimpleNamespace(
+                completions=SimpleNamespace(create=self._create)
+            )
 
         def _create(self, **kwargs: object) -> object:
             calls.append(kwargs)
@@ -63,7 +100,7 @@ class TestBuildRequestParams:
             build_request_params({"messages": []})
 
     def test_rejects_streaming(self) -> None:
-        with pytest.raises(ValueError, match="streaming is not supported"):
+        with pytest.raises(ValueError, match="cannot be overridden"):
             build_request_params({"stream": True})
 
 
@@ -96,9 +133,7 @@ class TestResolveModelTarget:
     def test_strips_v1_from_an_anthropic_base_url(self) -> None:
         assert resolve_model_target(
             "claude-sonnet-5", "https://api.anthropic.com/v1/"
-        ) == ModelTarget(
-            "claude-sonnet-5", "https://api.anthropic.com", "anthropic"
-        )
+        ) == ModelTarget("claude-sonnet-5", "https://api.anthropic.com", "anthropic")
 
     def test_rejects_a_blank_ollama_name(self) -> None:
         with pytest.raises(ValueError, match="ollama model name"):
@@ -139,6 +174,8 @@ class TestLanguageModelComplete:
                     {"role": "user", "content": "Jan notes"},
                 ],
                 "temperature": 0.2,
+                "stream": True,
+                "stream_options": {"include_usage": True},
             }
         ]
 
@@ -152,6 +189,8 @@ class TestLanguageModelComplete:
             {"base_url": DEFAULT_OLLAMA_BASE_URL, "api_key": "ollama"}
         ]
         assert calls[0]["model"] == "qwen3:8b"
+        assert calls[0]["stream"] is True
+        assert "stream_options" not in calls[0]
         assert calls[0]["reasoning_effort"] == "none"
         assert calls[0]["extra_body"] == {"think": False}
 
@@ -224,25 +263,18 @@ class TestLanguageModelComplete:
         assert "reasoning_effort" in calls[0]
         assert "reasoning_effort" not in calls[1]
 
-    def test_disables_anthropic_thinking(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_disables_anthropic_thinking(self, monkeypatch: pytest.MonkeyPatch) -> None:
         constructed: list[dict[str, object]] = []
         calls: list[dict[str, object]] = []
 
         class FakeClient:
             def __init__(self, **kwargs: object) -> None:
                 constructed.append(kwargs)
-                self.messages = SimpleNamespace(create=self._create)
+                self.messages = SimpleNamespace(stream=self._stream)
 
-            def _create(self, **kwargs: object) -> object:
+            def _stream(self, **kwargs: object) -> object:
                 calls.append(kwargs)
-                return SimpleNamespace(
-                    content=[
-                        SimpleNamespace(type="thinking", text="hidden"),
-                        SimpleNamespace(type="text", text="  done "),
-                    ]
-                )
+                return _AnthropicStream(["  done "], tokens=1)
 
             def __enter__(self) -> Self:
                 return self
@@ -310,7 +342,7 @@ class TestLanguageModelComplete:
 
     def test_rejects_empty_choices(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
-        _patch_openai(monkeypatch, SimpleNamespace(choices=[]))
+        _patch_openai(monkeypatch, [SimpleNamespace(choices=[], usage=None)])
         lm = LanguageModel("gpt-4o-mini")
 
         with pytest.raises(ValueError, match="no choices"):
@@ -323,3 +355,156 @@ class TestLanguageModelComplete:
 
         with pytest.raises(ValueError, match="empty content"):
             lm.complete(system="sys", user="usr")
+
+    def test_collects_a_stream_and_reports_tokens(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+        _patch_openai(
+            monkeypatch,
+            [
+                SimpleNamespace(
+                    choices=[SimpleNamespace(delta=SimpleNamespace(content="sum"))],
+                    usage=None,
+                ),
+                SimpleNamespace(
+                    choices=[SimpleNamespace(delta=SimpleNamespace(content="mary"))],
+                    usage=None,
+                ),
+                SimpleNamespace(
+                    choices=[],
+                    usage=SimpleNamespace(completion_tokens=2),
+                ),
+            ],
+        )
+        seen: list[tuple[int, int | None]] = []
+        lm = LanguageModel(
+            "gpt-4o-mini",
+            on_progress=lambda *, chars, tokens: seen.append((chars, tokens)),
+        )
+
+        assert lm.complete(system="sys", user="usr") == "summary"
+        assert seen == [(3, None), (7, None), (7, 2)]
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert "summary" not in captured.err
+
+    def test_resets_text_from_a_failed_attempt(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from openai import OpenAIError
+
+        class Recorder:
+            def __init__(self) -> None:
+                self.parts: list[str] = []
+                self.resets = 0
+
+            def __call__(self, text: str) -> None:
+                self.parts.append(text)
+
+            def reset(self) -> None:
+                self.resets += 1
+                self.parts.clear()
+
+        class FlakyStream:
+            def __iter__(self) -> object:
+                yield SimpleNamespace(
+                    choices=[SimpleNamespace(delta=SimpleNamespace(content="nope"))],
+                    usage=None,
+                )
+                raise OpenAIError("Unsupported parameter: stream_options")
+
+        calls = 0
+
+        class FakeClient:
+            def __init__(self, **kwargs: object) -> None:
+                self.chat = SimpleNamespace(
+                    completions=SimpleNamespace(create=self._create)
+                )
+
+            def _create(self, **kwargs: object) -> object:
+                nonlocal calls
+                calls += 1
+                if calls == 1:
+                    return FlakyStream()
+                return _response("done")
+
+            def __enter__(self) -> Self:
+                return self
+
+            def __exit__(self, *args: object) -> None:
+                return None
+
+        monkeypatch.setattr("yearscope.llm.OpenAI", FakeClient)
+        monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+        recorder = Recorder()
+        lm = LanguageModel("custom-model", on_text=recorder)
+
+        assert lm.complete(system="sys", user="usr") == "done"
+        assert recorder.resets == 2
+        assert recorder.parts == ["done"]
+
+    def test_retries_without_rejected_stream_options(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from openai import OpenAIError
+
+        calls: list[dict[str, object]] = []
+
+        class FakeClient:
+            def __init__(self, **kwargs: object) -> None:
+                self.chat = SimpleNamespace(
+                    completions=SimpleNamespace(create=self._create)
+                )
+
+            def _create(self, **kwargs: object) -> object:
+                calls.append(kwargs)
+                if "stream_options" in kwargs:
+                    raise OpenAIError("Unsupported parameter: stream_options")
+                return _response("done", tokens=1)
+
+            def __enter__(self) -> Self:
+                return self
+
+            def __exit__(self, *args: object) -> None:
+                return None
+
+        monkeypatch.setattr("yearscope.llm.OpenAI", FakeClient)
+        monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+        seen: list[tuple[int, int | None]] = []
+        lm = LanguageModel(
+            "custom-model",
+            on_progress=lambda *, chars, tokens: seen.append((chars, tokens)),
+        )
+
+        assert lm.complete(system="sys", user="usr") == "done"
+        assert "stream_options" in calls[0]
+        assert "stream_options" not in calls[1]
+        assert seen[-1] == (4, 1)
+
+    def test_reports_anthropic_stream_tokens(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        class FakeClient:
+            def __init__(self, **kwargs: object) -> None:
+                self.messages = SimpleNamespace(stream=self._stream)
+
+            def _stream(self, **kwargs: object) -> _AnthropicStream:
+                return _AnthropicStream(["do", "ne"], tokens=2)
+
+            def __enter__(self) -> Self:
+                return self
+
+            def __exit__(self, *args: object) -> None:
+                return None
+
+        monkeypatch.setattr("yearscope.llm.Anthropic", FakeClient)
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
+        seen: list[tuple[int, int | None]] = []
+        lm = LanguageModel(
+            "anthropic/claude-sonnet-5",
+            on_progress=lambda *, chars, tokens: seen.append((chars, tokens)),
+        )
+
+        assert lm.complete(system="sys", user="usr") == "done"
+        assert seen == [(2, None), (4, None), (4, 2)]

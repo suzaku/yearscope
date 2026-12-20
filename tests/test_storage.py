@@ -33,7 +33,9 @@ class TestDefaultDataDir:
     ) -> None:
         monkeypatch.setattr("yearscope.storage.sys.platform", "win32")
         monkeypatch.delenv("LOCALAPPDATA", raising=False)
-        monkeypatch.setattr("yearscope.storage.Path.home", lambda: Path("C:/Users/satoru"))
+        monkeypatch.setattr(
+            "yearscope.storage.Path.home", lambda: Path("C:/Users/satoru")
+        )
 
         assert default_data_dir() == Path("C:/Users/satoru/AppData/Local/yearscope")
 
@@ -72,9 +74,7 @@ class TestSummaryRunId:
 
         assert summary_run_id(
             Path("/notes"), ["2026-01-03.md", "2026-02-03.md"], "model"
-        ) == summary_run_id(
-            Path("/notes"), ["2026-02-03.md", "2026-01-03.md"], "model"
-        )
+        ) == summary_run_id(Path("/notes"), ["2026-02-03.md", "2026-01-03.md"], "model")
 
 
 class TestMonthlySummaryStore:
@@ -92,9 +92,7 @@ class TestMonthlySummaryStore:
         assert MonthlySummaryStore(Path("/yearscope/run-id")).get(2026, 1) is None
 
     def test_reports_an_empty_existing_summary(self, fs: FakeFilesystem) -> None:
-        fs.create_file(
-            "/yearscope/run-id/2026/01.md", contents=" \n", encoding="utf-8"
-        )
+        fs.create_file("/yearscope/run-id/2026/01.md", contents=" \n", encoding="utf-8")
 
         with pytest.raises(ValueError, match="stored monthly summary is empty"):
             MonthlySummaryStore(Path("/yearscope/run-id")).get(2026, 1)
@@ -104,6 +102,60 @@ class TestMonthlySummaryStore:
             MonthlySummaryStore(Path("/yearscope/run-id")).put(2026, 1, "  ")
 
         assert not Path("/yearscope/run-id").exists()
+
+    def test_publishes_a_stream_only_when_it_finishes(self, fs: FakeFilesystem) -> None:
+        store = MonthlySummaryStore(Path("/yearscope/run-id"))
+        target = Path("/yearscope/run-id/2026/01.md")
+        temporary = Path("/yearscope/run-id/2026/01.md.tmp")
+
+        with store.writing(2026, 1) as draft:
+            draft.write("Ship")
+            assert store.get(2026, 1) is None
+            assert not target.exists()
+            assert temporary.exists()
+            draft.write("ped the draft.")
+
+        assert store.get(2026, 1) == "Shipped the draft."
+        assert target.read_text(encoding="utf-8") == "Shipped the draft.\n"
+        assert not temporary.exists()
+
+    def test_leaves_a_stored_summary_unchanged_when_interrupted(
+        self, fs: FakeFilesystem
+    ) -> None:
+        store = MonthlySummaryStore(Path("/yearscope/run-id"))
+        store.put(2026, 1, "complete")
+
+        with pytest.raises(KeyboardInterrupt), store.writing(2026, 1) as draft:
+            draft.write("partial")
+            raise KeyboardInterrupt
+
+        assert store.get(2026, 1) == "complete"
+        assert not Path("/yearscope/run-id/2026/01.md.tmp").exists()
+
+    def test_discards_a_failed_attempt_before_retrying(
+        self, fs: FakeFilesystem
+    ) -> None:
+        store = MonthlySummaryStore(Path("/yearscope/run-id"))
+
+        with store.writing(2026, 1) as draft:
+            draft.write("partial")
+            draft.reset()
+            draft.write("final")
+
+        assert store.get(2026, 1) == "final"
+        assert not Path("/yearscope/run-id/2026/01.md.tmp").exists()
+
+    def test_does_not_publish_an_empty_stream(self, fs: FakeFilesystem) -> None:
+        store = MonthlySummaryStore(Path("/yearscope/run-id"))
+
+        with (
+            pytest.raises(ValueError, match="empty summary"),
+            store.writing(2026, 1) as draft,
+        ):
+            draft.write("  \n")
+
+        assert store.get(2026, 1) is None
+        assert not Path("/yearscope/run-id/2026/01.md.tmp").exists()
 
 
 class TestClearRunStore:

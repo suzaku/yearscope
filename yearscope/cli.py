@@ -1,10 +1,9 @@
 """Command-line interface for a year review of daily notes."""
 
-import calendar
 import json
 import os
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -13,9 +12,11 @@ import click
 
 from yearscope.llm import CompletesPrompt, LanguageModel, build_request_params
 from yearscope.notes import group_daily_note_names, list_daily_note_names
+from yearscope.progress import StatusBlock
 from yearscope.review import complete_year_review, render_year_review, review_year
 from yearscope.storage import (
     MonthlySummaryStore,
+    SummaryDraft,
     clear_run_store,
     default_data_dir,
     summary_run_id,
@@ -25,7 +26,6 @@ from yearscope.summarize import (
     complete_month_summary,
     load_month_notes,
     notes_have_text,
-    render_month_update,
     summarize_month,
 )
 
@@ -39,9 +39,11 @@ _PATH = click.Path(path_type=Path, readable=False)
         "Daily note files start with a YYYY-MM-DD date, like 2026-01-03.md "
         "or 2026-01-03_Sat.md. Text after the date is ignored. "
         "Each month is summarized with a chat model, with thinking disabled "
-        "when that model allows it, and written as soon as it is done, so a run "
-        "can be stopped after the "
-        "first few months. Monthly summaries are stored under ~/.yearscope (or "
+        "when that model allows it. Summaries are stored as soon as each month "
+        "is done and are not printed, so a run can be stopped after the first "
+        "few months. A status block on stderr shows each month and the year "
+        "review as waiting, generating, stored, or generated. Monthly summaries "
+        "are stored under ~/.yearscope (or "
         "the platform's local data directory) in a folder identified by the notes, "
         "both prompts, and model name. Matching existing summaries are reused; "
         "pass --fresh to start that run from scratch. When every month is "
@@ -89,7 +91,7 @@ _PATH = click.Path(path_type=Path, readable=False)
     "-o",
     "--output",
     type=_PATH,
-    help="Write the summaries and year review to this file instead of stdout",
+    help="Write the year review to this file instead of stdout",
 )
 @click.option(
     "--fresh",
@@ -215,20 +217,36 @@ def resolve_request_params(param_flags: Sequence[str] | None = None) -> dict[str
     return resolved
 
 
-def _report_month(month: int, count: int, *, stored: bool = False) -> None:
-    noun = "note" if count == 1 else "notes"
-    action = "Using existing summary for" if stored else "Summarizing"
-    print(
-        f"{action} {calendar.month_name[month]} ({count} {noun})...",
-        file=sys.stderr,
-        flush=True,
-    )
+class _SummaryRecorder:
+    """Forward streamed month text into the open store draft."""
+
+    def __init__(self) -> None:
+        self._write: Callable[[str], None] | None = None
+        self._reset: Callable[[], None] | None = None
+
+    def attach(self, draft: SummaryDraft) -> None:
+        self._write = draft.write
+        self._reset = draft.reset
+
+    def detach(self) -> None:
+        self._write = None
+        self._reset = None
+
+    def __call__(self, text: str) -> None:
+        if self._write is not None:
+            self._write(text)
+
+    def reset(self) -> None:
+        if self._reset is not None:
+            self._reset()
 
 
 def _open_model(
     model_flag: str | None,
     request_params: Mapping[str, Any],
     base_url_flag: str | None = None,
+    status: StatusBlock | None = None,
+    on_text: _SummaryRecorder | None = None,
 ) -> CompletesPrompt | None:
     """Open the session model, or print an error and return None."""
     model = resolve_model(model_flag)
@@ -242,17 +260,32 @@ def _open_model(
         model=model,
         params=dict(request_params),
         base_url=resolve_base_url(base_url_flag),
+        on_progress=None if status is None else status.on_progress,
+        on_text=on_text,
     )
 
 
-def _write_summary_text(output: Path | None, text: str, *, first: bool) -> None:
-    if output is None:
-        sys.stdout.write(text)
-        sys.stdout.flush()
-        return
-    output.parent.mkdir(parents=True, exist_ok=True)
-    with output.open("w" if first else "a", encoding="utf-8") as sink:
-        sink.write(text)
+def _write_summary_text(
+    output: Path | None,
+    text: str,
+    *,
+    first: bool,
+    status: StatusBlock | None = None,
+) -> None:
+    on_terminal = output is None and sys.stdout.isatty()
+    if on_terminal and status is not None:
+        status.suspend()
+    try:
+        if output is None:
+            sys.stdout.write(text)
+            sys.stdout.flush()
+            return
+        output.parent.mkdir(parents=True, exist_ok=True)
+        with output.open("w" if first else "a", encoding="utf-8") as sink:
+            sink.write(text)
+    finally:
+        if on_terminal and status is not None:
+            status.resume()
 
 
 def _write_year_review(
@@ -260,20 +293,21 @@ def _write_year_review(
     summaries: list[MonthSummary],
     output: Path | None,
     lm: CompletesPrompt,
+    status: StatusBlock,
 ) -> None:
     """Draft a year review from the finished summaries and append it."""
-    noun = "monthly summary" if len(summaries) == 1 else "monthly summaries"
-    print(
-        f"Reviewing {year} ({len(summaries)} {noun})...",
-        file=sys.stderr,
-        flush=True,
-    )
-    review = review_year(year, summaries, partial(complete_year_review, lm))
-    # The monthly document already ends with a newline.
+    status.mark_review_generating()
+    try:
+        review = review_year(year, summaries, partial(complete_year_review, lm))
+    except BaseException:
+        status.deactivate()
+        raise
+    status.mark_review_generated()
     _write_summary_text(
         output,
-        "\n" + render_year_review(year, review),
-        first=False,
+        render_year_review(year, review),
+        first=True,
+        status=status,
     )
 
 
@@ -287,15 +321,17 @@ def _summarize_months_stream(
     output: Path | None,
     store: MonthlySummaryStore,
 ) -> tuple[int, list[MonthSummary]]:
-    """Read, summarize, and write each non-blank month in order.
+    """Read and summarize each non-blank month, storing it before the next.
 
     A stored month is reused only for the same notes, prompts, and model. The
-    model is still opened before the first month is written, because the year
-    review needs it.
+    summary text is not printed. The model is still opened before the first
+    month is stored, because the year review needs it.
     """
     month_iter = load_month_notes(folder, groups)
     summaries: list[MonthSummary] = []
     lm: CompletesPrompt | None = None
+    status = StatusBlock(sys.stderr, live=sys.stderr.isatty())
+    recorder = _SummaryRecorder()
 
     while True:
         try:
@@ -321,39 +357,44 @@ def _summarize_months_stream(
 
         try:
             if lm is None:
-                lm = _open_model(model_flag, request_params, base_url_flag)
+                lm = _open_model(
+                    model_flag, request_params, base_url_flag, status, recorder
+                )
                 if lm is None:
                     return 2, summaries
             if stored is not None:
-                _report_month(month, len(notes), stored=True)
+                status.mark_stored(month)
                 summary = MonthSummary(month=month, summary=stored)
             else:
-                _report_month(month, len(notes))
-                summary = summarize_month(
-                    year, month, notes, partial(complete_month_summary, lm)
-                )
+                status.mark_generating(month)
+                try:
+                    with store.writing(year, month) as draft:
+                        recorder.attach(draft)
+                        try:
+                            summary = summarize_month(
+                                year, month, notes, partial(complete_month_summary, lm)
+                            )
+                            if not draft.received:
+                                draft.write(summary.summary)
+                        finally:
+                            recorder.detach()
+                except BaseException:
+                    status.deactivate()
+                    raise
+                status.mark_generated(month)
         except ValueError as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 1, summaries
+        except OSError as exc:
+            print(f"error: could not store monthly summary: {exc}", file=sys.stderr)
+            return 1, summaries
 
-        if stored is None:
-            try:
-                store.put(year, month, summary.summary)
-            except OSError as exc:
-                print(f"error: could not store monthly summary: {exc}", file=sys.stderr)
-                return 1, summaries
-
-        _write_summary_text(
-            output,
-            render_month_update(year, summary, first=not summaries),
-            first=not summaries,
-        )
         summaries.append(summary)
 
     if summaries:
         assert lm is not None
         try:
-            _write_year_review(year, summaries, output, lm)
+            _write_year_review(year, summaries, output, lm, status)
         except ValueError as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 1, summaries

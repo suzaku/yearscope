@@ -41,9 +41,13 @@ class TestMain:
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         folder = Path("/notes")
-        fs.create_file(folder / "2026-01-03.md", contents="shipped the draft", encoding="utf-8")
+        fs.create_file(
+            folder / "2026-01-03.md", contents="shipped the draft", encoding="utf-8"
+        )
         fs.create_file(folder / "2026-01-04.md", contents="rested", encoding="utf-8")
-        fs.create_file(folder / "2026-03-01.md", contents="started the garden", encoding="utf-8")
+        fs.create_file(
+            folder / "2026-03-01.md", contents="started the garden", encoding="utf-8"
+        )
         fs.create_file(folder / "2025-12-31.md", contents="last year", encoding="utf-8")
         fs.create_dir("/out")
         output = Path("/out/review.md")
@@ -52,23 +56,14 @@ class TestMain:
         monkeypatch.setattr("yearscope.cli.complete_month_summary", _model_call(fake))
         monkeypatch.setattr("yearscope.cli.complete_year_review", _model_call(reviewer))
 
-        code = main(["2026", str(folder), "--model", "openai/gpt-4o-mini", "-o", str(output)])
+        code = main(
+            ["2026", str(folder), "--model", "openai/gpt-4o-mini", "-o", str(output)]
+        )
 
         assert code == 0
         text = output.read_text(encoding="utf-8")
-        assert text == (
-            "# 2026 monthly summaries\n"
-            "\n"
-            "## January\n"
-            "summary of January\n"
-            "\n"
-            "## March\n"
-            "summary of March\n"
-            "\n"
-            "# 2026 year review\n"
-            "\n"
-            "review of 2026\n"
-        )
+        assert text == "# 2026 year review\n\nreview of 2026\n"
+        assert "summary of January" not in text
         assert "shipped the draft" not in text
         assert [call["month"] for call in fake.calls] == ["January", "March"]
         assert "shipped the draft" in str(fake.calls[0]["notes"])
@@ -79,23 +74,23 @@ class TestMain:
             {
                 "year": 2026,
                 "summaries": (
-                    "## January\n"
-                    "summary of January\n"
-                    "\n"
-                    "## March\n"
-                    "summary of March"
+                    "## January\nsummary of January\n\n## March\nsummary of March"
                 ),
             }
         ]
         assert "shipped the draft" not in str(reviewer.calls)
         captured = capsys.readouterr()
-        assert "Summarizing January (2 notes)..." in captured.err
-        assert "Summarizing March (1 note)..." in captured.err
-        assert "Reviewing 2026 (2 monthly summaries)..." in captured.err
+        assert "January    generating" in captured.err
+        assert "January    generated" in captured.err
+        assert "March      generating" in captured.err
+        assert "March      generated" in captured.err
+        assert "Review     waiting" in captured.err
+        assert "Review     generating" in captured.err
+        assert "Review     generated" in captured.err
         assert "Collected 3 daily notes for 2026" in captured.err
         assert f"Wrote {output}" in captured.err
 
-    def test_writes_each_month_to_the_output_file_before_the_next(
+    def test_stores_each_month_before_the_next_without_printing_it(
         self,
         fs: FakeFilesystem,
         monkeypatch: pytest.MonkeyPatch,
@@ -104,30 +99,34 @@ class TestMain:
         fs.create_file("/notes/2026-02-01.md", contents="more", encoding="utf-8")
         fs.create_dir("/out")
         output = Path("/out/review.md")
-        snapshots: list[str] = []
+        monkeypatch.setattr(
+            "yearscope.cli.default_data_dir", lambda: Path("/yearscope")
+        )
+        snapshots: list[list[str]] = []
 
         class Recording(_FakeSummarizer):
             def __call__(self, *, year: int, month: str, notes: str) -> str:
-                snapshots.append(output.read_text(encoding="utf-8") if output.exists() else "")
+                snapshots.append(
+                    sorted(p.name for p in Path("/yearscope").rglob("*.md"))
+                )
                 return super().__call__(year=year, month=month, notes=notes)
 
-        monkeypatch.setattr("yearscope.cli.complete_month_summary", _model_call(Recording()))
-        monkeypatch.setattr("yearscope.cli.complete_year_review", _model_call(_FakeReviewer()))
+        monkeypatch.setattr(
+            "yearscope.cli.complete_month_summary", _model_call(Recording())
+        )
+        monkeypatch.setattr(
+            "yearscope.cli.complete_year_review", _model_call(_FakeReviewer())
+        )
 
-        code = main(["2026", "/notes", "--model", "openai/gpt-4o-mini", "-o", str(output)])
+        code = main(
+            ["2026", "/notes", "--model", "openai/gpt-4o-mini", "-o", str(output)]
+        )
 
         assert code == 0
-        assert snapshots[0] == ""
-        assert snapshots[1] == (
-            "# 2026 monthly summaries\n"
-            "\n"
-            "## January\n"
-            "summary of January\n"
-        )
-        assert "year review" not in snapshots[1]
+        assert snapshots == [[], ["01.md"]]
         text = output.read_text(encoding="utf-8")
-        assert "## February\nsummary of February\n" in text
-        assert "# 2026 year review\n" in text
+        assert text == "# 2026 year review\n\nreview of 2026\n"
+        assert "summary of" not in text
 
     def test_creates_missing_output_parent_directories(
         self,
@@ -143,7 +142,9 @@ class TestMain:
             "yearscope.cli.complete_year_review", _model_call(_FakeReviewer())
         )
 
-        code = main(["2026", "/notes", "--model", "openai/gpt-4o-mini", "-o", str(output)])
+        code = main(
+            ["2026", "/notes", "--model", "openai/gpt-4o-mini", "-o", str(output)]
+        )
 
         assert code == 0
         assert output.is_file()
@@ -171,8 +172,12 @@ class TestMain:
                 return super().__call__(year=year, month=month, notes=notes)
 
         monkeypatch.setattr("yearscope.summarize.read_daily_notes", spy_read)
-        monkeypatch.setattr("yearscope.cli.complete_month_summary", _model_call(Recording()))
-        monkeypatch.setattr("yearscope.cli.complete_year_review", _model_call(_FakeReviewer()))
+        monkeypatch.setattr(
+            "yearscope.cli.complete_month_summary", _model_call(Recording())
+        )
+        monkeypatch.setattr(
+            "yearscope.cli.complete_year_review", _model_call(_FakeReviewer())
+        )
 
         code = main(["2026", "/notes", "--model", "openai/gpt-4o-mini"])
 
@@ -201,20 +206,21 @@ class TestMain:
                     raise KeyboardInterrupt
                 return f"summary of {month}"
 
-        monkeypatch.setattr("yearscope.cli.complete_month_summary", _model_call(StopAfterFirst()))
+        monkeypatch.setattr(
+            "yearscope.cli.default_data_dir", lambda: Path("/yearscope")
+        )
+        monkeypatch.setattr(
+            "yearscope.cli.complete_month_summary", _model_call(StopAfterFirst())
+        )
 
         code = main(["2026", "/notes", "--model", "openai/gpt-4o-mini"])
 
         assert code == 130
         captured = capsys.readouterr()
-        assert captured.out == (
-            "# 2026 monthly summaries\n"
-            "\n"
-            "## January\n"
-            "summary of January\n"
-        )
-        assert "February" not in captured.out
-        assert "year review" not in captured.out
+        assert captured.out == ""
+        stored = sorted(Path("/yearscope").rglob("*.md"))
+        assert [path.name for path in stored] == ["01.md"]
+        assert stored[0].read_text(encoding="utf-8") == "summary of January\n"
         assert "Collected" not in captured.err
 
     def test_reviews_only_after_every_month_is_written(
@@ -234,37 +240,34 @@ class TestMain:
 
         class Recording:
             def __call__(self, *, year: int, summaries: str) -> str:
-                seen.append(output.read_text(encoding="utf-8"))
+                seen.append(
+                    output.read_text(encoding="utf-8") if output.exists() else ""
+                )
                 seen.append(summaries)
                 return "the year in review"
 
-        monkeypatch.setattr("yearscope.cli.complete_month_summary", _model_call(_FakeSummarizer()))
-        monkeypatch.setattr("yearscope.cli.complete_year_review", _model_call(Recording()))
+        monkeypatch.setattr(
+            "yearscope.cli.complete_month_summary", _model_call(_FakeSummarizer())
+        )
+        monkeypatch.setattr(
+            "yearscope.cli.complete_year_review", _model_call(Recording())
+        )
 
-        code = main(["2026", "/notes", "--model", "openai/gpt-4o-mini", "-o", str(output)])
+        code = main(
+            ["2026", "/notes", "--model", "openai/gpt-4o-mini", "-o", str(output)]
+        )
 
         assert code == 0
-        assert seen[0] == (
-            "# 2026 monthly summaries\n"
-            "\n"
-            "## January\n"
-            "summary of January\n"
-            "\n"
-            "## March\n"
-            "summary of March\n"
-        )
+        assert seen[0] == ""
         assert seen[1] == (
-            "## January\n"
-            "summary of January\n"
-            "\n"
-            "## March\n"
-            "summary of March"
+            "## January\nsummary of January\n\n## March\nsummary of March"
         )
         assert "shipped the draft" not in seen[1]
         assert "started the garden" not in seen[1]
         assert output.read_text(encoding="utf-8") == (
-            seen[0] + "\n# 2026 year review\n\nthe year in review\n"
+            "# 2026 year review\n\nthe year in review\n"
         )
+        assert "summary of" not in output.read_text(encoding="utf-8")
 
     def test_keeps_monthly_summaries_when_the_year_review_is_interrupted(
         self,
@@ -279,24 +282,26 @@ class TestMain:
             def __call__(self, *, year: int, summaries: str) -> str:
                 raise KeyboardInterrupt
 
-        monkeypatch.setattr("yearscope.cli.complete_month_summary", _model_call(_FakeSummarizer()))
-        monkeypatch.setattr("yearscope.cli.complete_year_review", _model_call(StopReview()))
+        monkeypatch.setattr(
+            "yearscope.cli.default_data_dir", lambda: Path("/yearscope")
+        )
+        monkeypatch.setattr(
+            "yearscope.cli.complete_month_summary", _model_call(_FakeSummarizer())
+        )
+        monkeypatch.setattr(
+            "yearscope.cli.complete_year_review", _model_call(StopReview())
+        )
 
         code = main(["2026", "/notes", "--model", "openai/gpt-4o-mini"])
 
         assert code == 130
         captured = capsys.readouterr()
-        assert captured.out == (
-            "# 2026 monthly summaries\n"
-            "\n"
-            "## January\n"
-            "summary of January\n"
-            "\n"
-            "## February\n"
-            "summary of February\n"
-        )
-        assert "year review" not in captured.out
-        assert "Reviewing 2026 (2 monthly summaries)..." in captured.err
+        assert captured.out == ""
+        assert sorted(path.name for path in Path("/yearscope").rglob("*.md")) == [
+            "01.md",
+            "02.md",
+        ]
+        assert "Review     generating" in captured.err
         assert "Collected" not in captured.err
 
     def test_keeps_written_summaries_when_the_year_review_fails(
@@ -311,34 +316,45 @@ class TestMain:
             def __call__(self, *, year: int, summaries: str) -> str:
                 raise RuntimeError("network down")
 
-        monkeypatch.setattr("yearscope.cli.complete_month_summary", _model_call(_FakeSummarizer()))
+        monkeypatch.setattr(
+            "yearscope.cli.default_data_dir", lambda: Path("/yearscope")
+        )
+        monkeypatch.setattr(
+            "yearscope.cli.complete_month_summary", _model_call(_FakeSummarizer())
+        )
         monkeypatch.setattr("yearscope.cli.complete_year_review", _model_call(Boom()))
 
         with pytest.raises(RuntimeError, match="network down"):
             main(["2026", "/notes", "--model", "openai/gpt-4o-mini"])
 
         captured = capsys.readouterr()
-        assert "## January\nsummary of January\n" in captured.out
-        assert "year review" not in captured.out
+        assert captured.out == ""
+        stored = list(Path("/yearscope").rglob("01.md"))
+        assert stored[0].read_text(encoding="utf-8") == "summary of January\n"
 
-    def test_prints_summaries_to_stdout(
+    def test_prints_the_year_review_without_monthly_summaries(
         self,
         fs: FakeFilesystem,
         capsys: pytest.CaptureFixture[str],
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         fs.create_file("/notes/2026-01-03.md", contents="hello", encoding="utf-8")
-        monkeypatch.setattr("yearscope.cli.complete_month_summary", _model_call(_FakeSummarizer()))
-        monkeypatch.setattr("yearscope.cli.complete_year_review", _model_call(_FakeReviewer()))
+        monkeypatch.setattr(
+            "yearscope.cli.complete_month_summary", _model_call(_FakeSummarizer())
+        )
+        monkeypatch.setattr(
+            "yearscope.cli.complete_year_review", _model_call(_FakeReviewer())
+        )
 
         code = main(["2026", "/notes", "--model", "openai/gpt-4o-mini"])
 
         assert code == 0
         captured = capsys.readouterr()
-        assert "## January\nsummary of January\n" in captured.out
-        assert "# 2026 year review\n\nreview of 2026\n" in captured.out
+        assert captured.out == "# 2026 year review\n\nreview of 2026\n"
+        assert "summary of January" not in captured.out
         assert "hello" not in captured.out
-        assert "Reviewing 2026 (1 monthly summary)..." in captured.err
+        assert "Review     generating" in captured.err
+        assert "January    generated" in captured.err
         assert "Collected 1 daily note for 2026" in captured.err
 
     def test_uses_model_from_the_environment(
@@ -352,10 +368,16 @@ class TestMain:
         monkeypatch.setenv("YEARSCOPE_MODEL", "openai/from-env")
         monkeypatch.setattr(
             "yearscope.cli.LanguageModel",
-            lambda model, params=None, base_url=None: seen.append(model) or object(),
+            lambda model, params=None, base_url=None, **kwargs: (
+                seen.append(model) or object()
+            ),
         )
-        monkeypatch.setattr("yearscope.cli.complete_month_summary", _model_call(_FakeSummarizer()))
-        monkeypatch.setattr("yearscope.cli.complete_year_review", _model_call(_FakeReviewer()))
+        monkeypatch.setattr(
+            "yearscope.cli.complete_month_summary", _model_call(_FakeSummarizer())
+        )
+        monkeypatch.setattr(
+            "yearscope.cli.complete_year_review", _model_call(_FakeReviewer())
+        )
 
         code = main(["2026", "/notes"])
 
@@ -372,10 +394,16 @@ class TestMain:
         monkeypatch.setenv("YEARSCOPE_MODEL", "openai/from-env")
         monkeypatch.setattr(
             "yearscope.cli.LanguageModel",
-            lambda model, params=None, base_url=None: seen.append(model) or object(),
+            lambda model, params=None, base_url=None, **kwargs: (
+                seen.append(model) or object()
+            ),
         )
-        monkeypatch.setattr("yearscope.cli.complete_month_summary", _model_call(_FakeSummarizer()))
-        monkeypatch.setattr("yearscope.cli.complete_year_review", _model_call(_FakeReviewer()))
+        monkeypatch.setattr(
+            "yearscope.cli.complete_month_summary", _model_call(_FakeSummarizer())
+        )
+        monkeypatch.setattr(
+            "yearscope.cli.complete_year_review", _model_call(_FakeReviewer())
+        )
 
         code = main(["2026", "/notes", "--model", "openai/from-flag"])
 
@@ -392,10 +420,16 @@ class TestMain:
         monkeypatch.setenv("YEARSCOPE_MODEL_PARAMS", '{"temperature": 0.5}')
         monkeypatch.setattr(
             "yearscope.cli.LanguageModel",
-            lambda model, params=None, base_url=None: seen.append((model, params)) or object(),
+            lambda model, params=None, base_url=None, **kwargs: (
+                seen.append((model, params)) or object()
+            ),
         )
-        monkeypatch.setattr("yearscope.cli.complete_month_summary", _model_call(_FakeSummarizer()))
-        monkeypatch.setattr("yearscope.cli.complete_year_review", _model_call(_FakeReviewer()))
+        monkeypatch.setattr(
+            "yearscope.cli.complete_month_summary", _model_call(_FakeSummarizer())
+        )
+        monkeypatch.setattr(
+            "yearscope.cli.complete_year_review", _model_call(_FakeReviewer())
+        )
 
         code = main(
             [
@@ -428,11 +462,16 @@ class TestMain:
         monkeypatch.delenv("YEARSCOPE_BASE_URL", raising=False)
         monkeypatch.setattr(
             "yearscope.cli.LanguageModel",
-            lambda model, params=None, base_url=None: seen.append((model, base_url))
-            or object(),
+            lambda model, params=None, base_url=None, **kwargs: (
+                seen.append((model, base_url)) or object()
+            ),
         )
-        monkeypatch.setattr("yearscope.cli.complete_month_summary", _model_call(_FakeSummarizer()))
-        monkeypatch.setattr("yearscope.cli.complete_year_review", _model_call(_FakeReviewer()))
+        monkeypatch.setattr(
+            "yearscope.cli.complete_month_summary", _model_call(_FakeSummarizer())
+        )
+        monkeypatch.setattr(
+            "yearscope.cli.complete_year_review", _model_call(_FakeReviewer())
+        )
 
         code = main(
             [
@@ -518,14 +557,19 @@ class TestMain:
     ) -> None:
         fs.create_file("/notes/2026-01-03_Sat.md", contents="hello", encoding="utf-8")
         fs.create_file("/notes/2026-01-04.md", contents="official", encoding="utf-8")
-        monkeypatch.setattr("yearscope.cli.complete_month_summary", _model_call(_FakeSummarizer()))
-        monkeypatch.setattr("yearscope.cli.complete_year_review", _model_call(_FakeReviewer()))
+        monkeypatch.setattr(
+            "yearscope.cli.complete_month_summary", _model_call(_FakeSummarizer())
+        )
+        monkeypatch.setattr(
+            "yearscope.cli.complete_year_review", _model_call(_FakeReviewer())
+        )
 
         code = main(["2026", "/notes", "--model", "openai/gpt-4o-mini"])
 
         assert code == 0
         captured = capsys.readouterr()
-        assert "## January\nsummary of January\n" in captured.out
+        assert captured.out == "# 2026 year review\n\nreview of 2026\n"
+        assert "summary of January" not in captured.out
         assert "Collected 2 daily notes for 2026" in captured.err
 
     def test_model_failure_propagates(
@@ -554,7 +598,9 @@ class TestMain:
         assert code == 1
         assert "not valid UTF-8" in capsys.readouterr().err
 
-    def test_missing_folder(self, fs: FakeFilesystem, capsys: pytest.CaptureFixture[str]) -> None:
+    def test_missing_folder(
+        self, fs: FakeFilesystem, capsys: pytest.CaptureFixture[str]
+    ) -> None:
         code = main(["2026", "/notes/missing"])
 
         assert code == 2
@@ -586,31 +632,56 @@ class TestMain:
     ) -> None:
         fs.create_file("/notes/2026-01-03.md", contents="hello", encoding="utf-8")
         fs.create_file("/notes/2026-03-01.md", contents="garden", encoding="utf-8")
-        monkeypatch.setattr("yearscope.cli.default_data_dir", lambda: Path("/yearscope"))
+        monkeypatch.setattr(
+            "yearscope.cli.default_data_dir", lambda: Path("/yearscope")
+        )
         fake = _FakeSummarizer()
         reviewer = _FakeReviewer()
         monkeypatch.setattr("yearscope.cli.complete_month_summary", _model_call(fake))
         monkeypatch.setattr("yearscope.cli.complete_year_review", _model_call(reviewer))
 
-        assert main(
-            ["2026", "/notes", "--model", "openai/gpt-4o-mini", "--param", "temperature=0.1"]
-        ) == 0
+        assert (
+            main(
+                [
+                    "2026",
+                    "/notes",
+                    "--model",
+                    "openai/gpt-4o-mini",
+                    "--param",
+                    "temperature=0.1",
+                ]
+            )
+            == 0
+        )
         first = capsys.readouterr()
 
-        assert main(
-            ["2026", "/notes", "--model", "openai/gpt-4o-mini", "--param", "temperature=0.9"]
-        ) == 0
+        assert (
+            main(
+                [
+                    "2026",
+                    "/notes",
+                    "--model",
+                    "openai/gpt-4o-mini",
+                    "--param",
+                    "temperature=0.9",
+                ]
+            )
+            == 0
+        )
 
         assert [call["month"] for call in fake.calls] == ["January", "March"]
         assert len(reviewer.calls) == 2
         assert reviewer.calls[1] == reviewer.calls[0]
-        assert "Summarizing January (1 note)..." in first.err
-        assert "Summarizing March (1 note)..." in first.err
+        assert "January    generating" in first.err
+        assert "March      generating" in first.err
         second = capsys.readouterr()
-        assert "Using existing summary for January (1 note)..." in second.err
-        assert "Using existing summary for March (1 note)..." in second.err
-        assert "Summarizing" not in second.err
-        assert "Reviewing 2026 (2 monthly summaries)..." in second.err
+        assert "January    stored" in second.err
+        assert "March      stored" in second.err
+        assert "January    generating" not in second.err
+        assert "March      generating" not in second.err
+        assert "Review     generating" in second.err
+        assert "summary of January" not in first.out
+        assert "summary of January" not in second.out
         assert second.out == first.out
 
     def test_uses_a_different_run_when_notes_or_model_change(
@@ -620,7 +691,9 @@ class TestMain:
     ) -> None:
         fs.create_file("/notes/2026-01-03.md", contents="hello", encoding="utf-8")
         fs.create_file("/notes/2026-02-01.md", contents="more", encoding="utf-8")
-        monkeypatch.setattr("yearscope.cli.default_data_dir", lambda: Path("/yearscope"))
+        monkeypatch.setattr(
+            "yearscope.cli.default_data_dir", lambda: Path("/yearscope")
+        )
         fake = _FakeSummarizer()
         monkeypatch.setattr("yearscope.cli.complete_month_summary", _model_call(fake))
         monkeypatch.setattr(
@@ -648,32 +721,33 @@ class TestMain:
         fs.create_file("/notes/2026-02-01.md", contents="more", encoding="utf-8")
         fs.create_dir("/out")
         output = Path("/out/review.md")
-        monkeypatch.setattr("yearscope.cli.default_data_dir", lambda: Path("/yearscope"))
+        monkeypatch.setattr(
+            "yearscope.cli.default_data_dir", lambda: Path("/yearscope")
+        )
         snapshots: list[str] = []
 
         class Recording(_FakeSummarizer):
             def __call__(self, *, year: int, month: str, notes: str) -> str:
+                stored = list(Path("/yearscope").rglob("01.md"))
                 snapshots.append(
-                    output.read_text(encoding="utf-8") if output.exists() else ""
+                    stored[0].read_text(encoding="utf-8") if stored else ""
                 )
                 return super().__call__(year=year, month=month, notes=notes)
 
-        monkeypatch.setattr("yearscope.cli.complete_month_summary", _model_call(Recording()))
+        monkeypatch.setattr(
+            "yearscope.cli.complete_month_summary", _model_call(Recording())
+        )
         monkeypatch.setattr(
             "yearscope.cli.complete_year_review", _model_call(_FakeReviewer())
         )
 
-        assert main(["2026", "/notes", "--model", "openai/gpt-4o-mini", "-o", str(output)]) == 0
+        assert (
+            main(["2026", "/notes", "--model", "openai/gpt-4o-mini", "-o", str(output)])
+            == 0
+        )
 
-        assert snapshots == [
-            "",
-            (
-                "# 2026 monthly summaries\n"
-                "\n"
-                "## January\n"
-                "summary of January\n"
-            )
-        ]
+        assert snapshots == ["", "summary of January\n"]
+        assert "summary of" not in output.read_text(encoding="utf-8")
 
     def test_fresh_discards_only_the_matching_run(
         self,
@@ -682,8 +756,12 @@ class TestMain:
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         fs.create_file("/notes/2026-01-03.md", contents="hello", encoding="utf-8")
-        monkeypatch.setattr("yearscope.cli.default_data_dir", lambda: Path("/yearscope"))
-        fs.create_file("/yearscope/unrelated/keep.md", contents="keep", encoding="utf-8")
+        monkeypatch.setattr(
+            "yearscope.cli.default_data_dir", lambda: Path("/yearscope")
+        )
+        fs.create_file(
+            "/yearscope/unrelated/keep.md", contents="keep", encoding="utf-8"
+        )
         fake = _FakeSummarizer()
         monkeypatch.setattr("yearscope.cli.complete_month_summary", _model_call(fake))
         monkeypatch.setattr(
@@ -736,7 +814,9 @@ class TestResolveRequestParams:
         with pytest.raises(ValueError, match="must be a JSON object"):
             resolve_request_params([])
 
-    def test_rejects_invalid_param_syntax(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_rejects_invalid_param_syntax(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         monkeypatch.delenv("YEARSCOPE_MODEL_PARAMS", raising=False)
         with pytest.raises(ValueError, match="expected KEY=VALUE"):
             resolve_request_params(["no-equals"])

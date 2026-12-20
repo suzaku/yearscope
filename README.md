@@ -2,7 +2,7 @@
 
 Summarize daily notes for one year, then draft a year review.
 
-Daily notes are `.md` files whose names start with a `YYYY-MM-DD` date, such as `2026-01-03.md` or `2026-01-03_Sat.md`. Text after the date is ignored. The tool reads notes directly in the given folder, groups them by month, and asks a language model for a summary of each month. Each summary is written as soon as that month is done, so a run can be stopped after the first few months. If no note has any text, it exits without writing a summary. When every month has been summarized, the same model drafts a year review from those summaries rather than the original notes.
+Daily notes are `.md` files whose names start with a `YYYY-MM-DD` date, such as `2026-01-03.md` or `2026-01-03_Sat.md`. Text after the date is ignored. The tool reads notes directly in the given folder, groups them by month, and asks a language model for a summary of each month. Each summary is stored as soon as that month is done, so a run can be stopped after the first few months and resumed. Summaries are not printed, whether they were just generated or reused. Stderr shows a status block for each month and the year review: waiting, generating (elapsed time and characters), stored, or generated (token count when the model reports it). If no note has any text, it exits without writing a summary. When every month has been summarized, the same model drafts a year review from those summaries rather than the original notes. That review is the only text written to stdout, or to `-o`.
 
 Requires Python 3.12 or newer.
 
