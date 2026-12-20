@@ -152,11 +152,7 @@ Return exactly one valid JSON object. No Markdown fences, introductory text, or 
 Use this structure:
 
 {
-  "metadata": {
-    "month": "YYYY-MM",
-    "source_notes": [],
-    "analysis_limitations": []
-  },
+  "month": "YYYY-MM",
   "people": [],
   "media": {
     "books": [],
