@@ -36,6 +36,7 @@ yearscope = "yearscope.cli:main"
 
 [dependency-groups]
 dev = [
+    "ipython>=9.19.1",
     "pyfakefs>=6.3.2",
     "pytest>=9.2.0",
     "ruff>=0.17.8",
