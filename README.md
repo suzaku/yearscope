@@ -11,7 +11,7 @@ uvx yearscope 2026 /path/to/notes --model gpt-4o-mini
 uvx yearscope 2026 /path/to/notes --model anthropic/claude-sonnet-5
 uvx yearscope 2026 /path/to/notes --model ollama/qwen4:35b-a3b --param temperature=0.2
 uvx yearscope 2026 /path/to/notes -o 2026-review.md
-uvx yearscope 2026 /path/to/notes --clear-cache
+uvx yearscope 2026 /path/to/notes --fresh
 ```
 
 `pip install yearscope` also works. In a checkout of this repository, use `uv run` instead of `uvx`.
@@ -20,7 +20,7 @@ Set `YEARSCOPE_MODEL` instead of passing `--model`. OpenAI model ids need `OPENA
 
 Thinking is disabled by default when the model allows it. OpenAI models that accept it get `reasoning_effort="none"`; models that reject that value get the lowest effort they accept, and models with no reasoning control, such as `gpt-4o-mini`, are left unchanged. Anthropic models get `thinking: {"type": "disabled"}` when that model accepts it, or the lowest accepted setting when it does not. Qwen4 on Ollama otherwise thinks at `high`; the request sends `reasoning_effort="none"`, which Ollama maps to thinking off. Pass `--param KEY=VALUE` (or set `YEARSCOPE_MODEL_PARAMS` to a JSON object) to override that for the session, such as `--param reasoning_effort=low` or `--param temperature=0.2`.
 
-Monthly summaries are cached as local files under `$XDG_CACHE_HOME/yearscope/month-summaries`, or `~/.cache/yearscope/month-summaries` when that variable is unset. The cache is versioned only by the SHA-256 checksum of `yearscope/prompts/month_summary.md`. Editing `year_review.md`, the daily notes, or `--model` does not rerun monthly summaries. Pass `--clear-cache` to empty the cache before running. Note text is not cached.
+Monthly summaries are stored under `~/.yearscope` on Unix-like systems, or in the platform's local application-data directory on Windows. Each run has a folder identified by checksums of the daily note names and contents, both prompts, and the model name. Matching summaries are used directly on later runs; changing any of those inputs selects a different run folder. Model parameters and API endpoint are intentionally not part of the identity. Pass `--fresh` to discard the stored summaries for the current inputs and regenerate them.
 
 ## License
 

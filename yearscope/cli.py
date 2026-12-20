@@ -11,15 +11,15 @@ from typing import Any
 
 import click
 
-from yearscope.cache import (
-    MonthSummaryCache,
-    clear_month_summary_cache,
-    default_cache_dir,
-)
 from yearscope.llm import CompletesPrompt, LanguageModel, build_request_params
 from yearscope.notes import group_daily_note_names, list_daily_note_names
-from yearscope.prompts import month_summary_prompt_checksum
 from yearscope.review import complete_year_review, render_year_review, review_year
+from yearscope.storage import (
+    MonthlySummaryStore,
+    clear_run_store,
+    default_data_dir,
+    summary_run_id,
+)
 from yearscope.summarize import (
     MonthSummary,
     complete_month_summary,
@@ -41,9 +41,11 @@ _PATH = click.Path(path_type=Path, readable=False)
         "Each month is summarized with a chat model, with thinking disabled "
         "when that model allows it, and written as soon as it is done, so a run "
         "can be stopped after the "
-        "first few months. Monthly summaries are cached as local files, versioned "
-        "by the checksum of the month-summary prompt, so editing the year-review "
-        "prompt does not rerun them. When every month is summarized, those "
+        "first few months. Monthly summaries are stored under ~/.yearscope (or "
+        "the platform's local data directory) in a folder identified by the notes, "
+        "both prompts, and model name. Matching existing summaries are reused; "
+        "pass --fresh to start that run from scratch. When every month is "
+        "summarized, those "
         "summaries are turned into a year review."
     ),
 )
@@ -90,11 +92,10 @@ _PATH = click.Path(path_type=Path, readable=False)
     help="Write the summaries and year review to this file instead of stdout",
 )
 @click.option(
-    "--clear-cache",
+    "--fresh",
     is_flag=True,
     help=(
-        "Empty the monthly summary cache before running, forcing monthly "
-        "summaries to be regenerated"
+        "Discard stored monthly summaries for these exact inputs and regenerate them"
     ),
 )
 def cli(
@@ -104,7 +105,7 @@ def cli(
     base_url: str | None,
     params: tuple[str, ...],
     output: Path | None,
-    clear_cache: bool,
+    fresh: bool,
 ) -> int:
     """Summarize daily notes of a specified year, then draft a year review."""
     try:
@@ -120,35 +121,35 @@ def cli(
         print(f"error: not a folder: {folder}", file=sys.stderr)
         return 2
 
-    cache_dir = default_cache_dir()
-    if clear_cache:
-        try:
-            clear_month_summary_cache(cache_dir)
-        except OSError as exc:
-            print(f"error: could not clear summary cache: {exc}", file=sys.stderr)
-            return 1
-        print(
-            f"Cleared monthly summary cache ({cache_dir})",
-            file=sys.stderr,
-            flush=True,
-        )
-
     names = list_daily_note_names(folder, year)
     groups = group_daily_note_names(names)
     if not groups:
         return 0
 
-    cache = MonthSummaryCache(cache_dir, month_summary_prompt_checksum())
+    model_name = resolve_model(model) or ""
+    try:
+        run_store = default_data_dir() / summary_run_id(folder, names, model_name)
+        if fresh:
+            clear_run_store(run_store)
+            print(
+                f"Starting fresh monthly summaries ({run_store})",
+                file=sys.stderr,
+                flush=True,
+            )
+    except OSError as exc:
+        print(f"error: could not prepare monthly summaries: {exc}", file=sys.stderr)
+        return 1
+
     try:
         code, summaries = _summarize_months_stream(
             year,
             folder,
             groups,
-            model,
+            model_name or None,
             request_params,
             base_url,
             output,
-            cache,
+            MonthlySummaryStore(run_store),
         )
     except KeyboardInterrupt:
         return 130  # 128 + SIGINT
@@ -214,9 +215,9 @@ def resolve_request_params(param_flags: Sequence[str] | None = None) -> dict[str
     return resolved
 
 
-def _report_month(month: int, count: int, *, cached: bool = False) -> None:
+def _report_month(month: int, count: int, *, stored: bool = False) -> None:
     noun = "note" if count == 1 else "notes"
-    action = "Using cached summary for" if cached else "Summarizing"
+    action = "Using existing summary for" if stored else "Summarizing"
     print(
         f"{action} {calendar.month_name[month]} ({count} {noun})...",
         file=sys.stderr,
@@ -227,7 +228,7 @@ def _report_month(month: int, count: int, *, cached: bool = False) -> None:
 def _open_model(
     model_flag: str | None,
     request_params: Mapping[str, Any],
-    base_url_flag: str | None,
+    base_url_flag: str | None = None,
 ) -> CompletesPrompt | None:
     """Open the session model, or print an error and return None."""
     model = resolve_model(model_flag)
@@ -284,13 +285,13 @@ def _summarize_months_stream(
     request_params: Mapping[str, Any],
     base_url_flag: str | None,
     output: Path | None,
-    cache: MonthSummaryCache,
+    store: MonthlySummaryStore,
 ) -> tuple[int, list[MonthSummary]]:
     """Read, summarize, and write each non-blank month in order.
 
-    A month already stored for this month-summary prompt checksum is not sent
-    to the model. Note edits do not invalidate that file. The model is still
-    opened before the first month is written, because the year review needs it.
+    A stored month is reused only for the same notes, prompts, and model. The
+    model is still opened before the first month is written, because the year
+    review needs it.
     """
     month_iter = load_month_notes(folder, groups)
     summaries: list[MonthSummary] = []
@@ -312,15 +313,20 @@ def _summarize_months_stream(
         if not notes_have_text(notes):
             continue
 
-        cached = cache.get(year, month)
+        try:
+            stored = store.get(year, month)
+        except (OSError, UnicodeError, ValueError) as exc:
+            print(f"error: could not read stored summary: {exc}", file=sys.stderr)
+            return 1, summaries
+
         try:
             if lm is None:
                 lm = _open_model(model_flag, request_params, base_url_flag)
                 if lm is None:
                     return 2, summaries
-            if cached is not None:
-                _report_month(month, len(notes), cached=True)
-                summary = MonthSummary(month=month, summary=cached)
+            if stored is not None:
+                _report_month(month, len(notes), stored=True)
+                summary = MonthSummary(month=month, summary=stored)
             else:
                 _report_month(month, len(notes))
                 summary = summarize_month(
@@ -330,18 +336,19 @@ def _summarize_months_stream(
             print(f"error: {exc}", file=sys.stderr)
             return 1, summaries
 
+        if stored is None:
+            try:
+                store.put(year, month, summary.summary)
+            except OSError as exc:
+                print(f"error: could not store monthly summary: {exc}", file=sys.stderr)
+                return 1, summaries
+
         _write_summary_text(
             output,
             render_month_update(year, summary, first=not summaries),
             first=not summaries,
         )
         summaries.append(summary)
-        if cached is None:
-            try:
-                cache.put(year, month, summary.summary)
-            except OSError as exc:
-                print(f"error: could not write summary cache: {exc}", file=sys.stderr)
-                return 1, summaries
 
     if summaries:
         assert lm is not None

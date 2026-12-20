@@ -1,12 +1,8 @@
-import hashlib
-from importlib.resources import files
-
 import pytest
 
 from yearscope.prompts import (
     MONTH_SUMMARY_SYSTEM_PROMPT,
     YEAR_REVIEW_SYSTEM_PROMPT,
-    month_summary_prompt_checksum,
     read_prompt,
 )
 
@@ -59,22 +55,3 @@ class TestReadPrompt:
     def test_rejects_a_missing_file(self) -> None:
         with pytest.raises(FileNotFoundError):
             read_prompt("missing.md")
-
-
-class TestMonthSummaryPromptChecksum:
-    def test_matches_the_packaged_month_summary_file(self) -> None:
-        month_summary = files("yearscope.prompts").joinpath("month_summary.md").read_bytes()
-        year_review = files("yearscope.prompts").joinpath("year_review.md").read_bytes()
-
-        assert month_summary_prompt_checksum() == hashlib.sha256(month_summary).hexdigest()
-        assert month_summary_prompt_checksum() != hashlib.sha256(year_review).hexdigest()
-
-    def test_does_not_reread_the_prompt_file(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        def fail(package: str) -> object:
-            raise AssertionError(f"reread prompt files via {package}")
-
-        monkeypatch.setattr("yearscope.prompts.files", fail)
-
-        assert month_summary_prompt_checksum() == hashlib.sha256(
-            files("yearscope.prompts").joinpath("month_summary.md").read_bytes()
-        ).hexdigest()

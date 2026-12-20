@@ -578,7 +578,7 @@ class TestMain:
         assert code == 2
         assert "10000 is not in the range 1<=x<=9999" in capsys.readouterr().err
 
-    def test_reuses_cached_monthly_summaries(
+    def test_reuses_stored_monthly_summaries_for_identical_inputs(
         self,
         fs: FakeFilesystem,
         capsys: pytest.CaptureFixture[str],
@@ -586,16 +586,20 @@ class TestMain:
     ) -> None:
         fs.create_file("/notes/2026-01-03.md", contents="hello", encoding="utf-8")
         fs.create_file("/notes/2026-03-01.md", contents="garden", encoding="utf-8")
-        monkeypatch.setattr("yearscope.cli.default_cache_dir", lambda: Path("/cache"))
+        monkeypatch.setattr("yearscope.cli.default_data_dir", lambda: Path("/yearscope"))
         fake = _FakeSummarizer()
         reviewer = _FakeReviewer()
         monkeypatch.setattr("yearscope.cli.complete_month_summary", _model_call(fake))
         monkeypatch.setattr("yearscope.cli.complete_year_review", _model_call(reviewer))
 
-        assert main(["2026", "/notes", "--model", "openai/gpt-4o-mini"]) == 0
+        assert main(
+            ["2026", "/notes", "--model", "openai/gpt-4o-mini", "--param", "temperature=0.1"]
+        ) == 0
         first = capsys.readouterr()
 
-        assert main(["2026", "/notes", "--model", "openai/gpt-4o-mini"]) == 0
+        assert main(
+            ["2026", "/notes", "--model", "openai/gpt-4o-mini", "--param", "temperature=0.9"]
+        ) == 0
 
         assert [call["month"] for call in fake.calls] == ["January", "March"]
         assert len(reviewer.calls) == 2
@@ -603,20 +607,20 @@ class TestMain:
         assert "Summarizing January (1 note)..." in first.err
         assert "Summarizing March (1 note)..." in first.err
         second = capsys.readouterr()
-        assert "Using cached summary for January (1 note)..." in second.err
-        assert "Using cached summary for March (1 note)..." in second.err
+        assert "Using existing summary for January (1 note)..." in second.err
+        assert "Using existing summary for March (1 note)..." in second.err
         assert "Summarizing" not in second.err
         assert "Reviewing 2026 (2 monthly summaries)..." in second.err
         assert second.out == first.out
 
-    def test_reuses_a_cached_month_when_its_notes_change(
+    def test_uses_a_different_run_when_notes_or_model_change(
         self,
         fs: FakeFilesystem,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         fs.create_file("/notes/2026-01-03.md", contents="hello", encoding="utf-8")
         fs.create_file("/notes/2026-02-01.md", contents="more", encoding="utf-8")
-        monkeypatch.setattr("yearscope.cli.default_cache_dir", lambda: Path("/cache"))
+        monkeypatch.setattr("yearscope.cli.default_data_dir", lambda: Path("/yearscope"))
         fake = _FakeSummarizer()
         monkeypatch.setattr("yearscope.cli.complete_month_summary", _model_call(fake))
         monkeypatch.setattr(
@@ -625,41 +629,44 @@ class TestMain:
 
         assert main(["2026", "/notes", "--model", "openai/gpt-4o-mini"]) == 0
         Path("/notes/2026-02-01.md").write_text("changed", encoding="utf-8")
-        assert main(["2026", "/notes", "--model", "openai/gpt-4o-mini"]) == 0
+        assert main(["2026", "/notes", "--model", "openai/gpt-4o"]) == 0
 
-        assert [call["month"] for call in fake.calls] == ["January", "February"]
-        assert "changed" not in str(fake.calls)
+        assert [call["month"] for call in fake.calls] == [
+            "January",
+            "February",
+            "January",
+            "February",
+        ]
+        assert "changed" in str(fake.calls)
 
-    def test_writes_a_cached_month_before_summarizing_the_next(
+    def test_writes_a_stored_month_before_summarizing_the_next(
         self,
         fs: FakeFilesystem,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         fs.create_file("/notes/2026-01-03.md", contents="hello", encoding="utf-8")
+        fs.create_file("/notes/2026-02-01.md", contents="more", encoding="utf-8")
         fs.create_dir("/out")
         output = Path("/out/review.md")
-        monkeypatch.setattr("yearscope.cli.default_cache_dir", lambda: Path("/cache"))
-        monkeypatch.setattr(
-            "yearscope.cli.complete_month_summary", _model_call(_FakeSummarizer())
-        )
-        monkeypatch.setattr(
-            "yearscope.cli.complete_year_review", _model_call(_FakeReviewer())
-        )
-        assert main(["2026", "/notes", "--model", "openai/gpt-4o-mini", "-o", str(output)]) == 0
-
-        fs.create_file("/notes/2026-02-01.md", contents="more", encoding="utf-8")
+        monkeypatch.setattr("yearscope.cli.default_data_dir", lambda: Path("/yearscope"))
         snapshots: list[str] = []
 
         class Recording(_FakeSummarizer):
             def __call__(self, *, year: int, month: str, notes: str) -> str:
-                snapshots.append(output.read_text(encoding="utf-8"))
+                snapshots.append(
+                    output.read_text(encoding="utf-8") if output.exists() else ""
+                )
                 return super().__call__(year=year, month=month, notes=notes)
 
         monkeypatch.setattr("yearscope.cli.complete_month_summary", _model_call(Recording()))
+        monkeypatch.setattr(
+            "yearscope.cli.complete_year_review", _model_call(_FakeReviewer())
+        )
 
         assert main(["2026", "/notes", "--model", "openai/gpt-4o-mini", "-o", str(output)]) == 0
 
         assert snapshots == [
+            "",
             (
                 "# 2026 monthly summaries\n"
                 "\n"
@@ -668,43 +675,15 @@ class TestMain:
             )
         ]
 
-    def test_versions_the_cache_by_the_month_summary_prompt_checksum(
+    def test_fresh_discards_only_the_matching_run(
         self,
         fs: FakeFilesystem,
+        capsys: pytest.CaptureFixture[str],
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         fs.create_file("/notes/2026-01-03.md", contents="hello", encoding="utf-8")
-        monkeypatch.setattr("yearscope.cli.default_cache_dir", lambda: Path("/cache"))
-        monkeypatch.setattr(
-            "yearscope.cli.month_summary_prompt_checksum", lambda: "month-prompt"
-        )
-        monkeypatch.setattr(
-            "yearscope.cli.complete_month_summary", _model_call(_FakeSummarizer())
-        )
-        monkeypatch.setattr(
-            "yearscope.cli.complete_year_review", _model_call(_FakeReviewer())
-        )
-
-        assert main(["2026", "/notes", "--model", "openai/gpt-4o-mini"]) == 0
-
-        path = Path("/cache/month-prompt/2026/01.md")
-        assert path.is_file()
-        assert not Path("/cache/year-review").exists()
-        payload = path.read_text(encoding="utf-8")
-        assert "summary of January" in payload
-
-    def test_reruns_monthly_summaries_when_the_prompt_checksum_changes(
-        self,
-        fs: FakeFilesystem,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        fs.create_file("/notes/2026-01-03.md", contents="hello", encoding="utf-8")
-        monkeypatch.setattr("yearscope.cli.default_cache_dir", lambda: Path("/cache"))
-        versions = iter(["v1", "v2"])
-        monkeypatch.setattr(
-            "yearscope.cli.month_summary_prompt_checksum",
-            lambda: next(versions),
-        )
+        monkeypatch.setattr("yearscope.cli.default_data_dir", lambda: Path("/yearscope"))
+        fs.create_file("/yearscope/unrelated/keep.md", contents="keep", encoding="utf-8")
         fake = _FakeSummarizer()
         monkeypatch.setattr("yearscope.cli.complete_month_summary", _model_call(fake))
         monkeypatch.setattr(
@@ -712,53 +691,11 @@ class TestMain:
         )
 
         assert main(["2026", "/notes", "--model", "openai/gpt-4o-mini"]) == 0
-        assert main(["2026", "/notes", "--model", "openai/gpt-4o-mini"]) == 0
+        assert main(["2026", "/notes", "--model", "openai/gpt-4o-mini", "--fresh"]) == 0
 
         assert [call["month"] for call in fake.calls] == ["January", "January"]
-        assert Path("/cache/v1/2026/01.md").is_file()
-        assert Path("/cache/v2/2026/01.md").is_file()
-
-    def test_clear_cache_discards_monthly_summaries_before_running(
-        self,
-        fs: FakeFilesystem,
-        capsys: pytest.CaptureFixture[str],
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        fs.create_file("/notes/2026-01-03.md", contents="hello", encoding="utf-8")
-        fs.create_file("/cache/month-prompt/leftover.txt", contents="stale", encoding="utf-8")
-        monkeypatch.setattr("yearscope.cli.default_cache_dir", lambda: Path("/cache"))
-        monkeypatch.setattr(
-            "yearscope.cli.month_summary_prompt_checksum", lambda: "month-prompt"
-        )
-        fake = _FakeSummarizer()
-        monkeypatch.setattr("yearscope.cli.complete_month_summary", _model_call(fake))
-        monkeypatch.setattr(
-            "yearscope.cli.complete_year_review", _model_call(_FakeReviewer())
-        )
-
-        assert main(["2026", "/notes", "--model", "openai/gpt-4o-mini"]) == 0
-        assert main(["2026", "/notes", "--model", "openai/gpt-4o-mini", "--clear-cache"]) == 0
-
-        assert [call["month"] for call in fake.calls] == ["January", "January"]
-        assert not Path("/cache/month-prompt/leftover.txt").exists()
-        assert Path("/cache/month-prompt/2026/01.md").is_file()
-        assert "Cleared monthly summary cache (/cache)" in capsys.readouterr().err
-
-    def test_clears_the_cache_when_there_are_no_notes(
-        self,
-        fs: FakeFilesystem,
-        capsys: pytest.CaptureFixture[str],
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        fs.create_dir("/notes")
-        fs.create_file("/cache/old/2026/01.json", contents="{}", encoding="utf-8")
-        monkeypatch.setattr("yearscope.cli.default_cache_dir", lambda: Path("/cache"))
-
-        code = main(["2026", "/notes", "--clear-cache"])
-
-        assert code == 0
-        assert not Path("/cache").exists()
-        assert "Cleared monthly summary cache (/cache)" in capsys.readouterr().err
+        assert Path("/yearscope/unrelated/keep.md").is_file()
+        assert "Starting fresh monthly summaries" in capsys.readouterr().err
 
 
 class TestResolveRequestParams:

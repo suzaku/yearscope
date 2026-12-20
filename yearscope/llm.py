@@ -254,6 +254,7 @@ def _openai_text(response: object) -> str:
     if not choices:
         raise ValueError("model returned no choices")
     message = getattr(choices[0], "message", None)
+    print(message.model_dump())
     content = getattr(message, "content", None)
     if not isinstance(content, str) or not content.strip():
         raise ValueError("model returned empty content")
