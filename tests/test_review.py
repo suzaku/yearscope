@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 from yearscope.prompts import YEAR_REVIEW_SYSTEM_PROMPT, render_system_prompt
@@ -20,27 +22,45 @@ class _FakeReviewer:
 
 
 class TestFormatMonthSummaries:
-    def test_heads_each_summary_with_its_month(self) -> None:
+    def test_encodes_objects_as_a_json_array(self) -> None:
         text = format_month_summaries(
             [
-                MonthSummary(month=1, summary="shipped the draft\n"),
-                MonthSummary(month=3, summary="\nstarted the garden\n"),
+                MonthSummary(month=1, summary='{"month": "2026-01", "people": []}\n'),
+                MonthSummary(
+                    month=3,
+                    summary='\n{"month": "2026-03", "people": [{"name": "Ada"}]}\n',
+                ),
             ]
         )
-        assert text == (
-            "## January\n"
-            "shipped the draft\n"
-            "\n"
-            "## March\n"
-            "started the garden"
+
+        assert json.loads(text) == [
+            {"month": "2026-01", "people": []},
+            {"month": "2026-03", "people": [{"name": "Ada"}]},
+        ]
+        assert text == json.dumps(json.loads(text), ensure_ascii=False, indent=2)
+
+    def test_preserves_non_ascii_text(self) -> None:
+        text = format_month_summaries(
+            [MonthSummary(month=1, summary='{"note": "庭を始めた"}')]
         )
+
+        assert "庭を始めた" in text
+        assert json.loads(text) == [{"note": "庭を始めた"}]
+
+    def test_rejects_invalid_json(self) -> None:
+        with pytest.raises(ValueError, match="January is not valid JSON"):
+            format_month_summaries([MonthSummary(month=1, summary="shipped the draft")])
+
+    def test_rejects_a_json_value_that_is_not_an_object(self) -> None:
+        with pytest.raises(ValueError, match="March is not a JSON object"):
+            format_month_summaries([MonthSummary(month=3, summary="[]")])
 
 
 class TestReviewYear:
     def test_sends_formatted_summaries_to_the_model(self) -> None:
         summaries = [
-            MonthSummary(month=3, summary="Started the garden."),
-            MonthSummary(month=1, summary="Shipped the draft."),
+            MonthSummary(month=3, summary='{"events": ["Started the garden."]}'),
+            MonthSummary(month=1, summary='{"events": ["Shipped the draft."]}'),
         ]
         fake = _FakeReviewer()
 
@@ -56,14 +76,23 @@ class TestReviewYear:
 
     def test_omits_blank_summaries(self) -> None:
         fake = _FakeReviewer()
+        kept = MonthSummary(month=3, summary='{"events": ["Started the garden."]}')
         summaries = [
             MonthSummary(month=1, summary="  \n"),
-            MonthSummary(month=3, summary="Started the garden."),
+            kept,
         ]
 
         review_year(2026, summaries, fake)
 
-        assert fake.calls[0]["summaries"] == "## March\nStarted the garden."
+        assert fake.calls[0]["summaries"] == format_month_summaries([kept])
+
+    def test_rejects_a_summary_that_is_not_json(self) -> None:
+        fake = _FakeReviewer()
+
+        with pytest.raises(ValueError, match="January is not valid JSON"):
+            review_year(2026, [MonthSummary(month=1, summary="hello")], fake)
+
+        assert fake.calls == []
 
     def test_rejects_summaries_without_text(self) -> None:
         with pytest.raises(ValueError, match="nothing to review"):
@@ -80,14 +109,14 @@ class TestReviewYear:
             return "  "
 
         with pytest.raises(ValueError, match="empty review for 2026"):
-            review_year(2026, [MonthSummary(month=1, summary="hello")], blank)
+            review_year(2026, [MonthSummary(month=1, summary='{"ok": true}')], blank)
 
     def test_strips_the_model_review(self) -> None:
         def padded(*, year: int, summaries: str) -> str:
             return "\nkept the thread\n"
 
         assert (
-            review_year(2026, [MonthSummary(month=1, summary="hello")], padded)
+            review_year(2026, [MonthSummary(month=1, summary='{"ok": true}')], padded)
             == "kept the thread"
         )
 
@@ -103,8 +132,10 @@ class TestRenderYearReview:
             MonthSummary(month=1, summary="Shipped the draft."),
             MonthSummary(month=3, summary="Started the garden."),
         ]
-        document = render_month_summaries(2026, summaries) + "\n" + render_year_review(
-            2026, "A quiet year."
+        document = (
+            render_month_summaries(2026, summaries)
+            + "\n"
+            + render_year_review(2026, "A quiet year.")
         )
         assert document == (
             "# 2026 monthly summaries\n"
@@ -131,8 +162,9 @@ class TestCompleteYearReview:
                 return "year review"
 
         rendered = render_system_prompt(YEAR_REVIEW_SYSTEM_PROMPT, "Japanese")
+        payload = '[\n  {"month": "2026-01"}\n]'
         result = complete_year_review(
-            FakeLM(), year=2026, summaries="## January\nsummary", system=rendered
+            FakeLM(), year=2026, summaries=payload, system=rendered
         )
 
         assert result == "year review"
@@ -141,4 +173,4 @@ class TestCompleteYearReview:
         assert calls[0]["system"] != YEAR_REVIEW_SYSTEM_PROMPT
         assert "{OUTPUT_LANGUAGE}" not in calls[0]["system"]
         assert "Year: 2026" in calls[0]["user"]
-        assert "## January\nsummary" in calls[0]["user"]
+        assert payload in calls[0]["user"]

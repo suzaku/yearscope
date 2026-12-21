@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import pytest
@@ -17,7 +18,7 @@ class _FakeSummarizer:
 
     def __call__(self, *, year: int, month: str, notes: str) -> str:
         self.calls.append({"year": year, "month": month, "notes": notes})
-        return f"summary of {month}"
+        return _summary_text(month)
 
 
 class _FakeReviewer:
@@ -27,6 +28,11 @@ class _FakeReviewer:
     def __call__(self, *, year: int, summaries: str) -> str:
         self.calls.append({"year": year, "summaries": summaries})
         return f"review of {year}"
+
+
+def _summary_text(month: str) -> str:
+    """Return one fake monthly summary as a JSON object."""
+    return json.dumps({"summary": f"summary of {month}"})
 
 
 def _model_call(call):
@@ -84,8 +90,12 @@ class TestMain:
         assert reviewer.calls == [
             {
                 "year": 2026,
-                "summaries": (
-                    "## January\nsummary of January\n\n## March\nsummary of March"
+                "summaries": json.dumps(
+                    [
+                        {"summary": "summary of January"},
+                        {"summary": "summary of March"},
+                    ],
+                    indent=2,
                 ),
             }
         ]
@@ -270,9 +280,10 @@ class TestMain:
 
         assert code == 0
         assert seen[0] == ""
-        assert seen[1] == (
-            "## January\nsummary of January\n\n## March\nsummary of March"
-        )
+        assert json.loads(seen[1]) == [
+            {"summary": "summary of January"},
+            {"summary": "summary of March"},
+        ]
         assert "shipped the draft" not in seen[1]
         assert "started the garden" not in seen[1]
         assert output.read_text(encoding="utf-8") == (
@@ -341,7 +352,9 @@ class TestMain:
         captured = capsys.readouterr()
         assert captured.out == ""
         stored = list(Path("/yearscope").rglob("01.md"))
-        assert stored[0].read_text(encoding="utf-8") == "summary of January\n"
+        assert stored[0].read_text(encoding="utf-8") == (
+            _summary_text("January") + "\n"
+        )
 
     def test_prints_the_year_review_without_monthly_summaries(
         self,
@@ -757,7 +770,7 @@ class TestMain:
             == 0
         )
 
-        assert snapshots == ["", "summary of January\n"]
+        assert snapshots == ["", _summary_text("January") + "\n"]
         assert "summary of" not in output.read_text(encoding="utf-8")
 
     def test_fresh_discards_only_the_matching_run(
@@ -802,7 +815,7 @@ class TestMain:
             lm: object, *, year: int, month: str, notes: str, system: str
         ) -> str:
             systems.append(system)
-            return f"summary of {month}"
+            return _summary_text(month)
 
         def complete_year(lm: object, *, year: int, summaries: str, system: str) -> str:
             systems.append(system)
@@ -844,7 +857,7 @@ class TestMain:
             lm: object, *, year: int, month: str, notes: str, system: str
         ) -> str:
             systems.append(system)
-            return "summary"
+            return json.dumps({"summary": "summary"})
 
         def complete_year(lm: object, *, year: int, summaries: str, system: str) -> str:
             systems.append(system)
