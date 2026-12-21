@@ -10,8 +10,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO, Protocol, TextIO
 
-from yearscope.prompts import MONTH_SUMMARY_SYSTEM_PROMPT, YEAR_REVIEW_SYSTEM_PROMPT
-
 
 class _Hash(Protocol):
     def update(self, data: bytes, /) -> None: ...
@@ -29,13 +27,19 @@ def default_data_dir() -> Path:
     return Path.home() / ".yearscope"
 
 
-def summary_run_id(folder: Path, names: list[str], model: str) -> str:
-    """Hash note contents, both prompts, and model name into a stable run id."""
+def summary_run_id(
+    folder: Path,
+    names: list[str],
+    model: str,
+    *,
+    month_prompt: str,
+    year_prompt: str,
+) -> str:
+    """Hash note contents, both rendered prompts, and the model name."""
     digest = hashlib.sha256()
-    _update_digest(digest, b"yearscope-summary-run-v1")
     _update_digest(digest, model.encode("utf-8"))
-    _update_digest(digest, MONTH_SUMMARY_SYSTEM_PROMPT.encode("utf-8"))
-    _update_digest(digest, YEAR_REVIEW_SYSTEM_PROMPT.encode("utf-8"))
+    _update_digest(digest, month_prompt.encode("utf-8"))
+    _update_digest(digest, year_prompt.encode("utf-8"))
 
     for name in sorted(names):
         name_bytes = name.encode("utf-8")

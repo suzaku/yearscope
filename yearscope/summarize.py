@@ -13,7 +13,6 @@ from typing import Protocol
 
 from yearscope.llm import CompletesPrompt
 from yearscope.notes import read_daily_notes
-from yearscope.prompts import MONTH_SUMMARY_SYSTEM_PROMPT
 
 
 class SummarizesMonth(Protocol):
@@ -30,11 +29,11 @@ class MonthSummary:
 
 
 def complete_month_summary(
-    lm: CompletesPrompt, *, year: int, month: str, notes: str
+    lm: CompletesPrompt, *, year: int, month: str, notes: str, system: str
 ) -> str:
     """Summarize one month of daily notes."""
     return lm.complete(
-        system=MONTH_SUMMARY_SYSTEM_PROMPT,
+        system=system,
         user=f"Year: {year}\nMonth: {month}\n\n{notes}",
     )
 

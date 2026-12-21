@@ -1,7 +1,7 @@
 import pytest
 
+from yearscope.prompts import YEAR_REVIEW_SYSTEM_PROMPT, render_system_prompt
 from yearscope.review import (
-    YEAR_REVIEW_SYSTEM_PROMPT,
     complete_year_review,
     format_month_summaries,
     render_year_review,
@@ -130,10 +130,15 @@ class TestCompleteYearReview:
                 calls.append({"system": system, "user": user})
                 return "year review"
 
-        result = complete_year_review(FakeLM(), year=2026, summaries="## January\nsummary")
+        rendered = render_system_prompt(YEAR_REVIEW_SYSTEM_PROMPT, "Japanese")
+        result = complete_year_review(
+            FakeLM(), year=2026, summaries="## January\nsummary", system=rendered
+        )
 
         assert result == "year review"
         assert len(calls) == 1
-        assert calls[0]["system"] == YEAR_REVIEW_SYSTEM_PROMPT
+        assert calls[0]["system"] == rendered
+        assert calls[0]["system"] != YEAR_REVIEW_SYSTEM_PROMPT
+        assert "{OUTPUT_LANGUAGE}" not in calls[0]["system"]
         assert "Year: 2026" in calls[0]["user"]
         assert "## January\nsummary" in calls[0]["user"]

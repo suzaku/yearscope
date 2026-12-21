@@ -194,3 +194,17 @@ Evidence references should identify the source note filename and, if available, 
 Keep the JSON valid. Use null for unknown values, not invented information.
 
 The goal is to create a reliable, structured record of the month that can support deeper cross-month analysis.
+
+## Output language
+
+The required output language is: {OUTPUT_LANGUAGE}.
+
+Follow these rules:
+
+1. Write all natural-language content in the specified language, including descriptions, observations, interpretations, explanations, and recommendations.
+2. Preserve the original language of proper nouns, people's names, book titles, game titles, movie titles, technical terms, and product names where appropriate.
+3. Do not translate canonical entity identifiers. Keep entity IDs and normalized names consistent across monthly analyses.
+4. For JSON output, keep all schema keys in English exactly as specified. Only translate string values.
+5. Do not mix languages unnecessarily.
+6. If the specified language is a regional variant, follow its vocabulary, writing conventions, and orthography.
+7. This instruction applies to the entire output, including quoted interpretations and generated questions.

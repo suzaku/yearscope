@@ -11,6 +11,22 @@ from yearscope.storage import (
 )
 
 
+def _summary_run_id(
+    names: list[str],
+    model: str,
+    *,
+    month_prompt: str = "month prompt",
+    year_prompt: str = "year prompt",
+) -> str:
+    return summary_run_id(
+        Path("/notes"),
+        names,
+        model,
+        month_prompt=month_prompt,
+        year_prompt=year_prompt,
+    )
+
+
 class TestDefaultDataDir:
     def test_uses_a_hidden_folder_in_the_home_directory(
         self, monkeypatch: pytest.MonkeyPatch
@@ -43,27 +59,30 @@ class TestDefaultDataDir:
 class TestSummaryRunId:
     def test_changes_when_note_contents_change(self, fs: FakeFilesystem) -> None:
         fs.create_file("/notes/2026-01-03.md", contents="first", encoding="utf-8")
-        first = summary_run_id(Path("/notes"), ["2026-01-03.md"], "model-a")
+        first = _summary_run_id(["2026-01-03.md"], "model-a")
         Path("/notes/2026-01-03.md").write_text("changed", encoding="utf-8")
 
-        assert summary_run_id(Path("/notes"), ["2026-01-03.md"], "model-a") != first
+        assert _summary_run_id(["2026-01-03.md"], "model-a") != first
 
     def test_changes_when_model_changes(self, fs: FakeFilesystem) -> None:
         fs.create_file("/notes/2026-01-03.md", contents="same", encoding="utf-8")
 
-        assert summary_run_id(Path("/notes"), ["2026-01-03.md"], "model-a") != (
-            summary_run_id(Path("/notes"), ["2026-01-03.md"], "model-b")
+        assert _summary_run_id(["2026-01-03.md"], "model-a") != _summary_run_id(
+            ["2026-01-03.md"], "model-b"
         )
 
-    def test_changes_when_either_prompt_changes(
-        self, fs: FakeFilesystem, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_changes_when_either_prompt_changes(self, fs: FakeFilesystem) -> None:
         fs.create_file("/notes/2026-01-03.md", contents="same", encoding="utf-8")
-        original = summary_run_id(Path("/notes"), ["2026-01-03.md"], "model")
-        monkeypatch.setattr("yearscope.storage.MONTH_SUMMARY_SYSTEM_PROMPT", "changed")
-        changed_month = summary_run_id(Path("/notes"), ["2026-01-03.md"], "model")
-        monkeypatch.setattr("yearscope.storage.YEAR_REVIEW_SYSTEM_PROMPT", "changed")
-        changed_year = summary_run_id(Path("/notes"), ["2026-01-03.md"], "model")
+        original = _summary_run_id(["2026-01-03.md"], "model")
+        changed_month = _summary_run_id(
+            ["2026-01-03.md"], "model", month_prompt="changed"
+        )
+        changed_year = _summary_run_id(
+            ["2026-01-03.md"],
+            "model",
+            month_prompt="changed",
+            year_prompt="changed",
+        )
 
         assert changed_month != original
         assert changed_year != changed_month
@@ -72,9 +91,9 @@ class TestSummaryRunId:
         fs.create_file("/notes/2026-01-03.md", contents="one", encoding="utf-8")
         fs.create_file("/notes/2026-02-03.md", contents="two", encoding="utf-8")
 
-        assert summary_run_id(
-            Path("/notes"), ["2026-01-03.md", "2026-02-03.md"], "model"
-        ) == summary_run_id(Path("/notes"), ["2026-02-03.md", "2026-01-03.md"], "model")
+        assert _summary_run_id(
+            ["2026-01-03.md", "2026-02-03.md"], "model"
+        ) == _summary_run_id(["2026-02-03.md", "2026-01-03.md"], "model")
 
 
 class TestMonthlySummaryStore:

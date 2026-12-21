@@ -3,8 +3,8 @@ from pathlib import Path
 import pytest
 from pyfakefs.fake_filesystem import FakeFilesystem
 
+from yearscope.prompts import MONTH_SUMMARY_SYSTEM_PROMPT, render_system_prompt
 from yearscope.summarize import (
-    MONTH_SUMMARY_SYSTEM_PROMPT,
     MonthSummary,
     complete_month_summary,
     format_month_notes,
@@ -195,13 +195,20 @@ class TestCompleteMonthSummary:
                 calls.append({"system": system, "user": user})
                 return "monthly summary"
 
+        rendered = render_system_prompt(MONTH_SUMMARY_SYSTEM_PROMPT, "Japanese")
         result = complete_month_summary(
-            FakeLM(), year=2026, month="January", notes="## 2026-01-03_Sat.md\nhi"
+            FakeLM(),
+            year=2026,
+            month="January",
+            notes="## 2026-01-03_Sat.md\nhi",
+            system=rendered,
         )
 
         assert result == "monthly summary"
         assert len(calls) == 1
-        assert calls[0]["system"] == MONTH_SUMMARY_SYSTEM_PROMPT
+        assert calls[0]["system"] == rendered
+        assert calls[0]["system"] != MONTH_SUMMARY_SYSTEM_PROMPT
+        assert "{OUTPUT_LANGUAGE}" not in calls[0]["system"]
         assert "Year: 2026" in calls[0]["user"]
         assert "Month: January" in calls[0]["user"]
         assert "## 2026-01-03_Sat.md\nhi" in calls[0]["user"]

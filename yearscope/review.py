@@ -9,7 +9,6 @@ from collections.abc import Sequence
 from typing import Protocol
 
 from yearscope.llm import CompletesPrompt
-from yearscope.prompts import YEAR_REVIEW_SYSTEM_PROMPT
 from yearscope.summarize import MonthSummary
 
 
@@ -18,10 +17,12 @@ class ReviewsYear(Protocol):
         """Return a self-contained year review drafted from monthly summaries."""
 
 
-def complete_year_review(lm: CompletesPrompt, *, year: int, summaries: str) -> str:
+def complete_year_review(
+    lm: CompletesPrompt, *, year: int, summaries: str, system: str
+) -> str:
     """Draft a year review from monthly summaries."""
     return lm.complete(
-        system=YEAR_REVIEW_SYSTEM_PROMPT,
+        system=system,
         user=f"Year: {year}\n\n{summaries}",
     )
 

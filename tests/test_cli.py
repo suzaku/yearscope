@@ -3,7 +3,12 @@ from pathlib import Path
 import pytest
 from pyfakefs.fake_filesystem import FakeFilesystem
 
-from yearscope.cli import main, resolve_base_url, resolve_request_params
+from yearscope.cli import (
+    main,
+    resolve_base_url,
+    resolve_output_language,
+    resolve_request_params,
+)
 
 
 class _FakeSummarizer:
@@ -28,9 +33,15 @@ def _model_call(call):
     """Adapt a prompt callable to the (lm, **kwargs) functions the CLI calls."""
 
     def complete(lm: object, **kwargs: object) -> str:
+        kwargs.pop("system", None)
         return call(**kwargs)
 
     return complete
+
+
+def _clear_locale(monkeypatch: pytest.MonkeyPatch) -> None:
+    for key in ("LC_ALL", "LC_MESSAGES", "LANG"):
+        monkeypatch.delenv(key, raising=False)
 
 
 class TestMain:
@@ -775,6 +786,99 @@ class TestMain:
         assert Path("/yearscope/unrelated/keep.md").is_file()
         assert "Starting fresh monthly summaries" in capsys.readouterr().err
 
+    def test_passes_the_requested_language_and_stores_it_separately(
+        self,
+        fs: FakeFilesystem,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        fs.create_file("/notes/2026-01-03.md", contents="hello", encoding="utf-8")
+        monkeypatch.setattr(
+            "yearscope.cli.default_data_dir", lambda: Path("/yearscope")
+        )
+        _clear_locale(monkeypatch)
+        systems: list[str] = []
+
+        def complete_month(
+            lm: object, *, year: int, month: str, notes: str, system: str
+        ) -> str:
+            systems.append(system)
+            return f"summary of {month}"
+
+        def complete_year(lm: object, *, year: int, summaries: str, system: str) -> str:
+            systems.append(system)
+            return f"review of {year}"
+
+        monkeypatch.setattr("yearscope.cli.complete_month_summary", complete_month)
+        monkeypatch.setattr("yearscope.cli.complete_year_review", complete_year)
+
+        assert main(["2026", "/notes", "--model", "m"]) == 0
+        default_runs = {path.name for path in Path("/yearscope").iterdir()}
+        assert len(default_runs) == 1
+        assert len(systems) == 2
+        assert "The required output language is: English." in systems[0]
+        assert "The required output language is: English." in systems[1]
+        assert "{OUTPUT_LANGUAGE}" not in systems[0]
+        assert "{OUTPUT_LANGUAGE}" not in systems[1]
+
+        systems.clear()
+        assert main(["2026", "/notes", "--model", "m", "--language", "ja"]) == 0
+        ja_runs = {path.name for path in Path("/yearscope").iterdir()} - default_runs
+        assert len(ja_runs) == 1
+        assert "The required output language is: ja." in systems[0]
+        assert "The required output language is: ja." in systems[1]
+
+    def test_infers_the_output_language_from_the_locale(
+        self,
+        fs: FakeFilesystem,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        fs.create_file("/notes/2026-01-03.md", contents="hello", encoding="utf-8")
+        monkeypatch.setattr(
+            "yearscope.cli.default_data_dir", lambda: Path("/yearscope")
+        )
+        _clear_locale(monkeypatch)
+        monkeypatch.setenv("LANG", "zh_CN.UTF-8")
+        systems: list[str] = []
+
+        def complete_month(
+            lm: object, *, year: int, month: str, notes: str, system: str
+        ) -> str:
+            systems.append(system)
+            return "summary"
+
+        def complete_year(lm: object, *, year: int, summaries: str, system: str) -> str:
+            systems.append(system)
+            return "review"
+
+        monkeypatch.setattr("yearscope.cli.complete_month_summary", complete_month)
+        monkeypatch.setattr("yearscope.cli.complete_year_review", complete_year)
+
+        assert main(["2026", "/notes", "--model", "m"]) == 0
+        locale_runs = {path.name for path in Path("/yearscope").iterdir()}
+        assert "The required output language is: zh-CN." in systems[0]
+        assert "The required output language is: zh-CN." in systems[1]
+
+        systems.clear()
+        _clear_locale(monkeypatch)
+        assert main(["2026", "/notes", "--model", "m"]) == 0
+        english_runs = {
+            path.name for path in Path("/yearscope").iterdir()
+        } - locale_runs
+        assert len(english_runs) == 1
+        assert "The required output language is: English." in systems[0]
+
+    def test_rejects_an_empty_language(
+        self,
+        fs: FakeFilesystem,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        fs.create_file("/notes/2026-01-03.md", contents="hello", encoding="utf-8")
+
+        code = main(["2026", "/notes", "--model", "m", "--language", "   "])
+
+        assert code == 2
+        assert "empty" in capsys.readouterr().err
+
 
 class TestResolveRequestParams:
     def test_parses_cli_json_and_string_values(
@@ -835,3 +939,59 @@ class TestResolveBaseUrl:
         monkeypatch.delenv("YEARSCOPE_BASE_URL", raising=False)
         assert resolve_base_url(None) is None
         assert resolve_base_url("  ") is None
+
+
+class TestResolveOutputLanguage:
+    def test_prefers_the_flag(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("LC_ALL", "zh_CN.UTF-8")
+        assert resolve_output_language(" Japanese ") == "Japanese"
+
+    def test_rejects_an_empty_flag(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("LANG", "fr_FR.UTF-8")
+        with pytest.raises(ValueError, match="empty"):
+            resolve_output_language("  ")
+
+    def test_reads_a_regional_locale(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        _clear_locale(monkeypatch)
+        monkeypatch.setenv("LANG", "zh_CN.UTF-8")
+        assert resolve_output_language(None) == "zh-CN"
+
+    def test_prefers_lc_all_over_the_other_locale_variables(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("LC_ALL", "pt_BR.UTF-8")
+        monkeypatch.setenv("LC_MESSAGES", "ja_JP.UTF-8")
+        monkeypatch.setenv("LANG", "en_GB.UTF-8")
+        assert resolve_output_language(None) == "pt-BR"
+
+    def test_prefers_lc_messages_over_lang(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("LC_ALL", raising=False)
+        monkeypatch.setenv("LC_MESSAGES", "en_GB.UTF-8")
+        monkeypatch.setenv("LANG", "zh_CN.UTF-8")
+        assert resolve_output_language(None) == "en-GB"
+
+    def test_skips_c_posix_and_blank_locales(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        for value in ("C", "POSIX", "C.UTF-8", "", "  "):
+            _clear_locale(monkeypatch)
+            monkeypatch.setenv("LC_ALL", value)
+            monkeypatch.setenv("LANG", "ja_JP.UTF-8")
+            assert resolve_output_language(None) == "ja-JP"
+
+    def test_strips_encoding_and_modifiers(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _clear_locale(monkeypatch)
+        monkeypatch.setenv("LANG", "en_US.UTF-8@euro")
+        assert resolve_output_language(None) == "en-US"
+        monkeypatch.setenv("LANG", "en_US@euro")
+        assert resolve_output_language(None) == "en-US"
+
+    def test_falls_back_to_english(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        _clear_locale(monkeypatch)
+        assert resolve_output_language(None) == "English"
+        monkeypatch.setenv("LANG", "C")
+        assert resolve_output_language(None) == "English"

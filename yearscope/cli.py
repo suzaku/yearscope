@@ -13,6 +13,11 @@ import click
 from yearscope.llm import CompletesPrompt, LanguageModel, build_request_params
 from yearscope.notes import group_daily_note_names, list_daily_note_names
 from yearscope.progress import StatusBlock
+from yearscope.prompts import (
+    MONTH_SUMMARY_SYSTEM_PROMPT,
+    YEAR_REVIEW_SYSTEM_PROMPT,
+    render_system_prompt,
+)
 from yearscope.review import complete_year_review, render_year_review, review_year
 from yearscope.storage import (
     MonthlySummaryStore,
@@ -45,7 +50,9 @@ _PATH = click.Path(path_type=Path, readable=False)
         "review as waiting, generating, stored, or generated. Monthly summaries "
         "are stored under ~/.yearscope (or "
         "the platform's local data directory) in a folder identified by the notes, "
-        "both prompts, and model name. Matching existing summaries are reused; "
+        "the rendered prompts, and the model name. The output language comes from "
+        "--language, then the locale, then English, and is part of those prompts. "
+        "Matching existing summaries are reused; "
         "pass --fresh to start that run from scratch. When every month is "
         "summarized, those "
         "summaries are turned into a year review."
@@ -88,6 +95,13 @@ _PATH = click.Path(path_type=Path, readable=False)
     ),
 )
 @click.option(
+    "--language",
+    help=(
+        "Language for the monthly summaries and year review. "
+        "Defaults to the locale, then English"
+    ),
+)
+@click.option(
     "-o",
     "--output",
     type=_PATH,
@@ -106,12 +120,14 @@ def cli(
     model: str | None,
     base_url: str | None,
     params: tuple[str, ...],
+    language: str | None,
     output: Path | None,
     fresh: bool,
 ) -> int:
     """Summarize daily notes of a specified year, then draft a year review."""
     try:
         request_params = resolve_request_params(params)
+        output_language = resolve_output_language(language)
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -130,7 +146,17 @@ def cli(
 
     model_name = resolve_model(model) or ""
     try:
-        run_store = default_data_dir() / summary_run_id(folder, names, model_name)
+        month_prompt = render_system_prompt(
+            MONTH_SUMMARY_SYSTEM_PROMPT, output_language
+        )
+        year_prompt = render_system_prompt(YEAR_REVIEW_SYSTEM_PROMPT, output_language)
+        run_store = default_data_dir() / summary_run_id(
+            folder,
+            names,
+            model_name,
+            month_prompt=month_prompt,
+            year_prompt=year_prompt,
+        )
         if fresh:
             clear_run_store(run_store)
             print(
@@ -138,6 +164,9 @@ def cli(
                 file=sys.stderr,
                 flush=True,
             )
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     except OSError as exc:
         print(f"error: could not prepare monthly summaries: {exc}", file=sys.stderr)
         return 1
@@ -152,6 +181,8 @@ def cli(
             base_url,
             output,
             MonthlySummaryStore(run_store),
+            month_prompt,
+            year_prompt,
         )
     except KeyboardInterrupt:
         return 130  # 128 + SIGINT
@@ -178,6 +209,33 @@ def resolve_model(flag: str | None) -> str | None:
     """Return the model id from the flag or YEARSCOPE_MODEL."""
     chosen = (flag or os.environ.get("YEARSCOPE_MODEL", "")).strip()
     return chosen or None
+
+
+def resolve_output_language(flag: str | None) -> str:
+    """Return the output language from the flag, the locale, or English.
+
+    An explicit flag is used as given. Otherwise the POSIX message locale is
+    read from ``LC_ALL``, then ``LC_MESSAGES``, then ``LANG``. Empty, ``C``,
+    and ``POSIX`` values are skipped. A regional locale stays a BCP 47 tag.
+    """
+    if flag is not None:
+        chosen = flag.strip()
+        if not chosen:
+            raise ValueError("output language is empty")
+        return chosen
+    for key in ("LC_ALL", "LC_MESSAGES", "LANG"):
+        language = _language_from_locale(os.environ.get(key, ""))
+        if language is not None:
+            return language
+    return "English"
+
+
+def _language_from_locale(value: str) -> str | None:
+    """Return a BCP 47 tag, or None for an empty, C, or POSIX locale."""
+    token = value.strip().split(".", 1)[0].split("@", 1)[0]
+    if token in ("", "C", "POSIX"):
+        return None
+    return token.replace("_", "-")
 
 
 def resolve_base_url(flag: str | None) -> str | None:
@@ -294,11 +352,16 @@ def _write_year_review(
     output: Path | None,
     lm: CompletesPrompt,
     status: StatusBlock,
+    year_prompt: str,
 ) -> None:
     """Draft a year review from the finished summaries and append it."""
     status.mark_review_generating()
     try:
-        review = review_year(year, summaries, partial(complete_year_review, lm))
+        review = review_year(
+            year,
+            summaries,
+            partial(complete_year_review, lm, system=year_prompt),
+        )
     except BaseException:
         status.deactivate()
         raise
@@ -320,12 +383,14 @@ def _summarize_months_stream(
     base_url_flag: str | None,
     output: Path | None,
     store: MonthlySummaryStore,
+    month_prompt: str,
+    year_prompt: str,
 ) -> tuple[int, list[MonthSummary]]:
     """Read and summarize each non-blank month, storing it before the next.
 
-    A stored month is reused only for the same notes, prompts, and model. The
-    summary text is not printed. The model is still opened before the first
-    month is stored, because the year review needs it.
+    A stored month is reused only for the same notes, rendered prompts, and
+    model. The summary text is not printed. The model is still opened before
+    the first month is stored, because the year review needs it.
     """
     month_iter = load_month_notes(folder, groups)
     summaries: list[MonthSummary] = []
@@ -372,7 +437,12 @@ def _summarize_months_stream(
                         recorder.attach(draft)
                         try:
                             summary = summarize_month(
-                                year, month, notes, partial(complete_month_summary, lm)
+                                year,
+                                month,
+                                notes,
+                                partial(
+                                    complete_month_summary, lm, system=month_prompt
+                                ),
                             )
                             if not draft.received:
                                 draft.write(summary.summary)
@@ -394,7 +464,7 @@ def _summarize_months_stream(
     if summaries:
         assert lm is not None
         try:
-            _write_year_review(year, summaries, output, lm, status)
+            _write_year_review(year, summaries, output, lm, status, year_prompt)
         except ValueError as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 1, summaries
