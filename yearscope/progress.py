@@ -78,15 +78,32 @@ class StatusBlock:
         self._last_draw: float | None = None
         self._printed: dict[str, str] = {}
 
-    def on_progress(self, *, chars: int, tokens: int | None) -> None:
-        """Update the active row from a streaming completion."""
+    def on_progress(
+        self, *, chars: int, tokens: int | None, thinking: bool = False
+    ) -> None:
+        """Update the active row from a streaming completion.
+
+        Reasoning switches the row to thinking and hides the character count.
+        Answer text switches it to generating. Either change is drawn
+        immediately; later character updates are throttled.
+        """
         row = self._active_row()
         if row is None:
             return
-        row.chars = chars
+        phase_changed = False
+        if thinking:
+            if row.state != "thinking":
+                row.state = "thinking"
+                phase_changed = True
+            row.chars = 0
+        else:
+            if chars and row.state in {"starting", "thinking"}:
+                row.state = "generating"
+                phase_changed = True
+            row.chars = chars
         if tokens is not None:
             row.tokens = tokens
-        self._draw(live=True)
+        self._draw(live=not phase_changed)
 
     def mark_stored(self, month: int) -> None:
         """Record a month reused from storage."""
@@ -95,8 +112,8 @@ class StatusBlock:
         self._draw()
 
     def mark_generating(self, month: int) -> None:
-        """Mark a month as the active generation."""
-        row = self._upsert_month(month, "generating")
+        """Mark a month as in progress, before its phase is known."""
+        row = self._upsert_month(month, "starting")
         row.started = self._clock()
         row.elapsed = None
         row.chars = 0
@@ -110,9 +127,9 @@ class StatusBlock:
         self._finish(f"month-{month}")
 
     def mark_review_generating(self) -> None:
-        """Mark the year review as the active generation."""
+        """Mark the year review as in progress, before its phase is known."""
         row = self._ensure_review()
-        row.state = "generating"
+        row.state = "starting"
         row.started = self._clock()
         row.elapsed = None
         row.chars = 0
@@ -185,14 +202,14 @@ class StatusBlock:
         return self._index.get(self._active)
 
     def _detail(self, row: _Row) -> str:
-        if row.state not in {"generating", "generated"}:
+        if row.state not in {"starting", "thinking", "generating", "generated"}:
             return ""
         elapsed = row.elapsed
-        if row.state == "generating" and row.started is not None:
+        if row.state != "generated" and row.started is not None:
             elapsed = self._clock() - row.started
         return format_progress_detail(
             elapsed=elapsed,
-            chars=row.chars,
+            chars=0 if row.state in {"starting", "thinking"} else row.chars,
             tokens=row.tokens,
             final=row.state == "generated",
         )
@@ -202,14 +219,14 @@ class StatusBlock:
 
     def _draw(self, *, live: bool = False) -> None:
         if self._live:
-            if live:
-                now = self._clock()
-                if (
-                    self._last_draw is not None
-                    and now - self._last_draw < _DRAW_INTERVAL
-                ):
-                    return
-                self._last_draw = now
+            now = self._clock()
+            if (
+                live
+                and self._last_draw is not None
+                and now - self._last_draw < _DRAW_INTERVAL
+            ):
+                return
+            self._last_draw = now
             self._redraw()
             return
         if live:

@@ -43,11 +43,13 @@ _PATH = click.Path(path_type=Path, readable=False)
     epilog=(
         "Daily note files start with a YYYY-MM-DD date, like 2026-01-03.md "
         "or 2026-01-03_Sat.md. Text after the date is ignored. "
-        "Each month is summarized with a chat model, with thinking disabled "
-        "when that model allows it. Summaries are stored as soon as each month "
-        "is done and are not printed, so a run can be stopped after the first "
+        "Each month is summarized with a chat model. Summaries are stored as "
+        "soon as each month is done and are not printed, so a run can be stopped "
+        "after the first "
         "few months. A status block on stderr shows each month and the year "
-        "review as waiting, generating, stored, or generated. Monthly summaries "
+        "review as waiting, starting, thinking, generating, stored, or "
+        "generated. "
+        "Monthly summaries "
         "are stored under ~/.yearscope (or "
         "the platform's local data directory) in a folder identified by the notes, "
         "the rendered prompts, and the model name. The output language comes from "
@@ -90,8 +92,8 @@ _PATH = click.Path(path_type=Path, readable=False)
     metavar="KEY=VALUE",
     help=(
         "Chat completion parameter (VALUE is parsed as JSON when valid, "
-        "e.g. temperature=0.2 or reasoning_effort=low). Overrides the "
-        "default thinking control, YEARSCOPE_MODEL_PARAMS, and may be repeated"
+        "e.g. temperature=0.2 or reasoning_effort=low). Overrides "
+        "YEARSCOPE_MODEL_PARAMS and may be repeated"
     ),
 )
 @click.option(

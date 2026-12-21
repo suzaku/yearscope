@@ -8,8 +8,6 @@ from typing import Any, Protocol
 from anthropic import Anthropic, AnthropicError
 from openai import OpenAI, OpenAIError
 
-from yearscope.thinking import disable_thinking_params, relax_rejected_thinking
-
 _RESERVED_PARAMS = frozenset({"model", "messages", "system", "stream"})
 _OLLAMA_PREFIX = "ollama/"
 _ANTHROPIC_PREFIX = "anthropic/"
@@ -41,8 +39,20 @@ class CompletesPrompt(Protocol):
 
 
 class ReportsProgress(Protocol):
-    def __call__(self, *, chars: int, tokens: int | None) -> None:
-        """Report collected output. ``tokens`` is set when the API reports it."""
+    def __call__(
+        self, *, chars: int, tokens: int | None, thinking: bool = False
+    ) -> None:
+        """Report collected output. ``tokens`` is set when the API reports it.
+
+        ``thinking`` is set while ``chars`` counts reasoning text, not the answer.
+        """
+
+
+class _StreamReport(Protocol):
+    def __call__(
+        self, chars: int, tokens: int | None, *, thinking: bool = False
+    ) -> None:
+        """Report answer or thinking progress from one stream."""
 
 
 class ReceivesText(Protocol):
@@ -63,34 +73,17 @@ class ModelTarget:
 
 
 def build_request_params(params: Mapping[str, Any] | None = None) -> dict[str, Any]:
-    """Copy session request parameters, rejecting ones this client owns."""
-    return merge_request_params({}, params)
+    """Copy session request parameters, rejecting ones this client owns.
 
-
-def merge_request_params(
-    defaults: Mapping[str, Any], params: Mapping[str, Any] | None = None
-) -> dict[str, Any]:
-    """Overlay session parameters on defaults. ``None`` removes a default."""
-    merged = dict(defaults)
+    ``None`` values are omitted.
+    """
+    cleaned: dict[str, Any] = {}
     for key, value in (params or {}).items():
         if key in _RESERVED_PARAMS:
             raise ValueError(f"request parameter {key!r} cannot be overridden")
-        if value is None:
-            merged.pop(key, None)
-            continue
-        if (
-            key == "extra_body"
-            and isinstance(merged.get(key), dict)
-            and isinstance(value, dict)
-        ):
-            extra = dict(merged[key])
-            extra.update(value)
-            merged[key] = {
-                name: item for name, item in extra.items() if item is not None
-            }
-            continue
-        merged[key] = value
-    return merged
+        if value is not None:
+            cleaned[key] = value
+    return cleaned
 
 
 def resolve_model_target(model: str, base_url: str | None = None) -> ModelTarget:
@@ -156,17 +149,16 @@ class LanguageModel:
     def complete(self, *, system: str, user: str) -> str:
         """Stream one completion, report progress, and return its text."""
         target = resolve_model_target(self.model, self.base_url)
-        params = merge_request_params(
-            disable_thinking_params(target.model, backend=target.backend),
-            self.params,
-        )
+        params = build_request_params(self.params)
         if target.backend == "anthropic":
             return self._complete_anthropic(target, system, user, params)
         return self._complete_openai(target, system, user, params)
 
-    def _report(self, chars: int, tokens: int | None) -> None:
+    def _report(
+        self, chars: int, tokens: int | None, *, thinking: bool = False
+    ) -> None:
         if self.on_progress is not None:
-            self.on_progress(chars=chars, tokens=tokens)
+            self.on_progress(chars=chars, tokens=tokens, thinking=thinking)
 
     def _emit(self, text: str) -> None:
         if self.on_text is not None and text:
@@ -181,29 +173,20 @@ class LanguageModel:
         target: ModelTarget,
         system: str,
         user: str,
-        params: dict[str, Any],
+        params: Mapping[str, Any],
     ) -> str:
-        current = dict(params)
         # Ollama rejects stream_options. Other OpenAI-compatible servers may too.
         include_usage = target.backend == "openai"
-        relaxed = False
         while True:
             try:
                 return self._read_openai_stream(
                     target,
                     system,
                     user,
-                    current,
+                    params,
                     include_usage=include_usage,
                 )
-            except (OpenAIError, TypeError) as exc:
-                adjusted = (
-                    None if relaxed else relax_rejected_thinking(current, str(exc))
-                )
-                if adjusted is not None:
-                    current = adjusted
-                    relaxed = True
-                    continue
+            except OpenAIError as exc:
                 if include_usage and _rejects_stream_options(str(exc)):
                     include_usage = False
                     continue
@@ -254,7 +237,7 @@ class LanguageModel:
         target: ModelTarget,
         system: str,
         user: str,
-        params: dict[str, Any],
+        params: Mapping[str, Any],
     ) -> str:
         unknown = set(params) - _ANTHROPIC_PARAMS
         if unknown:
@@ -263,13 +246,7 @@ class LanguageModel:
         try:
             return self._read_anthropic_stream(target, system, user, params)
         except AnthropicError as exc:
-            adjusted = relax_rejected_thinking(params, str(exc))
-            if adjusted is None:
-                raise ValueError(str(exc)) from exc
-            try:
-                return self._read_anthropic_stream(target, system, user, adjusted)
-            except AnthropicError as retry_exc:
-                raise ValueError(str(retry_exc)) from retry_exc
+            raise ValueError(str(exc)) from exc
 
     def _read_anthropic_stream(
         self,
@@ -304,17 +281,22 @@ class LanguageModel:
 
 def _collect_openai_text(
     stream: object,
-    report: Callable[[int, int | None], None],
+    report: _StreamReport,
     emit: Callable[[str], None],
 ) -> str:
     parts: list[str] = []
     chars = 0
+    thinking_chars = 0
     saw_choice = False
     for chunk in stream:  # type: ignore[attr-defined]
         choices = getattr(chunk, "choices", None) or []
         if choices:
             saw_choice = True
             delta = getattr(choices[0], "delta", None)
+            reasoning = _reasoning_text(delta)
+            if reasoning:
+                thinking_chars += len(reasoning)
+                report(thinking_chars, None, thinking=True)
             content = getattr(delta, "content", None)
             if isinstance(content, str) and content:
                 parts.append(content)
@@ -334,12 +316,26 @@ def _collect_openai_text(
 
 def _collect_anthropic_text(
     stream: object,
-    report: Callable[[int, int | None], None],
+    report: _StreamReport,
     emit: Callable[[str], None],
 ) -> str:
     parts: list[str] = []
     chars = 0
-    for text in getattr(stream, "text_stream", ()):
+    thinking_chars = 0
+    for event in stream:  # type: ignore[attr-defined]
+        kind = getattr(event, "type", None)
+        if kind == "content_block_start" and _is_thinking_block(event):
+            report(thinking_chars, None, thinking=True)
+            continue
+        if kind == "thinking":
+            reasoning = getattr(event, "thinking", None)
+            if isinstance(reasoning, str) and reasoning:
+                thinking_chars += len(reasoning)
+                report(thinking_chars, None, thinking=True)
+            continue
+        if kind != "text":
+            continue
+        text = getattr(event, "text", None)
         if isinstance(text, str) and text:
             parts.append(text)
             chars += len(text)
@@ -350,6 +346,8 @@ def _collect_anthropic_text(
     text = "".join(parts).strip()
     if not text:
         text = _anthropic_text(final)
+        chars = len(text)
+        report(chars, None)
     if tokens is not None:
         report(chars, tokens)
     return text
@@ -367,6 +365,28 @@ def _output_tokens(usage: object) -> int | None:
     if isinstance(value, int):
         return value
     return None
+
+
+_REASONING_FIELDS = ("reasoning", "reasoning_content", "thinking")
+
+
+def _reasoning_text(delta: object) -> str:
+    """Return streamed reasoning, ignoring answer text.
+
+    Ollama sends ``reasoning``. Other OpenAI-compatible servers use
+    ``reasoning_content`` or ``thinking``. The first non-empty field wins so a
+    duplicate is not counted twice.
+    """
+    for name in _REASONING_FIELDS:
+        value = getattr(delta, name, None)
+        if isinstance(value, str) and value:
+            return value
+    return ""
+
+
+def _is_thinking_block(event: object) -> bool:
+    block = getattr(event, "content_block", None)
+    return getattr(block, "type", None) in {"thinking", "redacted_thinking"}
 
 
 def _rejects_stream_options(error: str) -> bool:

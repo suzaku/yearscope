@@ -66,7 +66,8 @@ class TestStatusBlock:
         status.mark_stored(3)
 
         text = sink.getvalue()
-        assert "January    generating  0s" in text
+        assert "January    starting    0s" in text
+        assert "January    generating  22s  4,281 chars" in text
         assert "January    generated   22s  4,281 chars" in text
         assert "March      stored" in text
         assert "Review     waiting" in text
@@ -114,6 +115,37 @@ class TestStatusBlock:
         assert sink.getvalue().endswith(
             "\x1b[2KJanuary    stored\n\x1b[2KReview     waiting\n"
         )
+
+    def test_shows_thinking_until_the_answer_arrives(self) -> None:
+        sink = StringIO()
+        clock = _Clock()
+        status = StatusBlock(sink, clock=clock)
+
+        status.mark_generating(1)
+        clock.now = 4
+        status.on_progress(chars=120, tokens=None, thinking=True)
+        clock.now = 9
+        status.on_progress(chars=12, tokens=None)
+        status.mark_generated(1)
+
+        text = sink.getvalue()
+        assert "January    starting    0s" in text
+        assert "January    thinking    4s" in text
+        assert "120 chars" not in text
+        assert "January    generating  9s  12 chars" in text
+        assert "January    generated   9s  12 chars" in text
+
+    def test_draws_a_thinking_phase_change_immediately(self) -> None:
+        sink = StringIO()
+        clock = _Clock()
+        status = StatusBlock(sink, live=True, clock=clock)
+
+        status.mark_generating(1)
+        status.on_progress(chars=1, tokens=None)
+        clock.now = 0.05
+        status.on_progress(chars=8, tokens=None, thinking=True)
+
+        assert "thinking" in sink.getvalue()
 
     def test_throttles_live_character_updates(self) -> None:
         sink = StringIO()

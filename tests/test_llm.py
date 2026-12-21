@@ -13,9 +13,16 @@ from yearscope.llm import (
 
 
 class _AnthropicStream:
-    def __init__(self, parts: list[str], *, tokens: int | None) -> None:
+    def __init__(
+        self,
+        parts: list[str],
+        *,
+        tokens: int | None,
+        thinking: list[str] | None = None,
+    ) -> None:
         self._parts = parts
         self._tokens = tokens
+        self._thinking = thinking or []
 
     def __enter__(self) -> Self:
         return self
@@ -23,9 +30,16 @@ class _AnthropicStream:
     def __exit__(self, *args: object) -> None:
         return None
 
-    @property
-    def text_stream(self) -> list[str]:
-        return self._parts
+    def __iter__(self) -> object:
+        if self._thinking:
+            yield SimpleNamespace(
+                type="content_block_start",
+                content_block=SimpleNamespace(type="thinking"),
+            )
+        for piece in self._thinking:
+            yield SimpleNamespace(type="thinking", thinking=piece)
+        for piece in self._parts:
+            yield SimpleNamespace(type="text", text=piece)
 
     def get_final_message(self) -> SimpleNamespace:
         return SimpleNamespace(
@@ -34,6 +48,17 @@ class _AnthropicStream:
             else SimpleNamespace(output_tokens=self._tokens),
             content=[SimpleNamespace(type="text", text="".join(self._parts))],
         )
+
+
+class _TextSink:
+    def __init__(self) -> None:
+        self.parts: list[str] = []
+
+    def __call__(self, text: str) -> None:
+        self.parts.append(text)
+
+    def reset(self) -> None:
+        self.parts.clear()
 
 
 def _response(content: object, *, tokens: int | None = None) -> list[SimpleNamespace]:
@@ -191,7 +216,6 @@ class TestLanguageModelComplete:
         assert calls[0]["model"] == "qwen3:8b"
         assert calls[0]["stream"] is True
         assert "stream_options" not in calls[0]
-        assert calls[0]["reasoning_effort"] == "none"
         assert calls[0]["extra_body"] == {"think": False}
 
     def test_uses_an_explicit_base_url_without_a_key(
@@ -206,64 +230,8 @@ class TestLanguageModelComplete:
             {"base_url": "http://127.0.0.1:11434/v1", "api_key": "ollama"}
         ]
         assert calls[0]["model"] == "qwen3:8b"
-        assert calls[0]["reasoning_effort"] == "none"
 
-    def test_turns_qwen4_thinking_off(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-        _, calls = _patch_openai(monkeypatch, _response("done"))
-        lm = LanguageModel("ollama/qwen4:35b-a3b")
-
-        assert lm.complete(system="sys", user="usr") == "done"
-        assert calls[0]["model"] == "qwen4:35b-a3b"
-        assert calls[0]["reasoning_effort"] == "none"
-
-    def test_overrides_the_default_thinking_control(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
-        _, calls = _patch_openai(monkeypatch, _response("done"))
-        lm = LanguageModel("gpt-5.4", params={"reasoning_effort": "high"})
-
-        assert lm.complete(system="sys", user="usr") == "done"
-        assert calls[0]["reasoning_effort"] == "high"
-
-    def test_retries_without_a_rejected_reasoning_parameter(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        from openai import OpenAIError
-
-        calls: list[dict[str, object]] = []
-
-        class FakeClient:
-            def __init__(self, **kwargs: object) -> None:
-                self.chat = SimpleNamespace(
-                    completions=SimpleNamespace(create=self._create)
-                )
-
-            def _create(self, **kwargs: object) -> object:
-                calls.append(kwargs)
-                if "reasoning_effort" in kwargs:
-                    raise OpenAIError(
-                        "Unsupported parameter: 'reasoning_effort' is not "
-                        "supported with this model."
-                    )
-                return _response("done")
-
-            def __enter__(self) -> Self:
-                return self
-
-            def __exit__(self, *args: object) -> None:
-                return None
-
-        monkeypatch.setattr("yearscope.llm.OpenAI", FakeClient)
-        monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
-        lm = LanguageModel("custom-model")
-
-        assert lm.complete(system="sys", user="usr") == "done"
-        assert "reasoning_effort" in calls[0]
-        assert "reasoning_effort" not in calls[1]
-
-    def test_disables_anthropic_thinking(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_sends_an_anthropic_message(self, monkeypatch: pytest.MonkeyPatch) -> None:
         constructed: list[dict[str, object]] = []
         calls: list[dict[str, object]] = []
 
@@ -294,7 +262,6 @@ class TestLanguageModelComplete:
                 "system": "Be faithful.",
                 "messages": [{"role": "user", "content": "Jan notes"}],
                 "max_tokens": 8192,
-                "thinking": {"type": "disabled"},
             }
         ]
 
@@ -380,7 +347,9 @@ class TestLanguageModelComplete:
         seen: list[tuple[int, int | None]] = []
         lm = LanguageModel(
             "gpt-4o-mini",
-            on_progress=lambda *, chars, tokens: seen.append((chars, tokens)),
+            on_progress=lambda *, chars, tokens, thinking=False: seen.append(
+                (chars, tokens)
+            ),
         )
 
         assert lm.complete(system="sys", user="usr") == "summary"
@@ -474,7 +443,9 @@ class TestLanguageModelComplete:
         seen: list[tuple[int, int | None]] = []
         lm = LanguageModel(
             "custom-model",
-            on_progress=lambda *, chars, tokens: seen.append((chars, tokens)),
+            on_progress=lambda *, chars, tokens, thinking=False: seen.append(
+                (chars, tokens)
+            ),
         )
 
         assert lm.complete(system="sys", user="usr") == "done"
@@ -503,8 +474,92 @@ class TestLanguageModelComplete:
         seen: list[tuple[int, int | None]] = []
         lm = LanguageModel(
             "anthropic/claude-sonnet-5",
-            on_progress=lambda *, chars, tokens: seen.append((chars, tokens)),
+            on_progress=lambda *, chars, tokens, thinking=False: seen.append(
+                (chars, tokens)
+            ),
         )
 
         assert lm.complete(system="sys", user="usr") == "done"
         assert seen == [(2, None), (4, None), (4, 2)]
+
+    def test_reports_streamed_reasoning_before_the_answer(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+        _patch_openai(
+            monkeypatch,
+            [
+                SimpleNamespace(
+                    choices=[
+                        SimpleNamespace(
+                            delta=SimpleNamespace(
+                                content=None,
+                                reasoning="think",
+                                reasoning_content="longer",
+                            )
+                        )
+                    ],
+                    usage=None,
+                ),
+                SimpleNamespace(
+                    choices=[
+                        SimpleNamespace(
+                            delta=SimpleNamespace(
+                                content="done", reasoning_content="again"
+                            )
+                        )
+                    ],
+                    usage=None,
+                ),
+            ],
+        )
+        seen: list[tuple[int, int | None, bool]] = []
+        written = _TextSink()
+        lm = LanguageModel(
+            "gpt-4o-mini",
+            on_progress=lambda *, chars, tokens, thinking=False: seen.append(
+                (chars, tokens, thinking)
+            ),
+            on_text=written,
+        )
+
+        assert lm.complete(system="sys", user="usr") == "done"
+        assert seen == [(5, None, True), (10, None, True), (4, None, False)]
+        assert written.parts == ["done"]
+
+    def test_reports_anthropic_thinking_before_the_answer(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        class FakeClient:
+            def __init__(self, **kwargs: object) -> None:
+                self.messages = SimpleNamespace(stream=self._stream)
+
+            def _stream(self, **kwargs: object) -> _AnthropicStream:
+                return _AnthropicStream(["done"], tokens=1, thinking=["hmm"])
+
+            def __enter__(self) -> Self:
+                return self
+
+            def __exit__(self, *args: object) -> None:
+                return None
+
+        monkeypatch.setattr("yearscope.llm.Anthropic", FakeClient)
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
+        seen: list[tuple[int, int | None, bool]] = []
+        written = _TextSink()
+        lm = LanguageModel(
+            "anthropic/claude-sonnet-5",
+            on_progress=lambda *, chars, tokens, thinking=False: seen.append(
+                (chars, tokens, thinking)
+            ),
+            on_text=written,
+        )
+
+        assert lm.complete(system="sys", user="usr") == "done"
+        assert seen == [
+            (0, None, True),
+            (3, None, True),
+            (4, None, False),
+            (4, 1, False),
+        ]
+        assert written.parts == ["done"]

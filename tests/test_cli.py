@@ -101,12 +101,12 @@ class TestMain:
         ]
         assert "shipped the draft" not in str(reviewer.calls)
         captured = capsys.readouterr()
-        assert "January    generating" in captured.err
+        assert "January    starting" in captured.err
         assert "January    generated" in captured.err
-        assert "March      generating" in captured.err
+        assert "March      starting" in captured.err
         assert "March      generated" in captured.err
         assert "Review     waiting" in captured.err
-        assert "Review     generating" in captured.err
+        assert "Review     starting" in captured.err
         assert "Review     generated" in captured.err
         assert "Collected 3 daily notes for 2026" in captured.err
         assert f"Wrote {output}" in captured.err
@@ -323,7 +323,7 @@ class TestMain:
             "01.md",
             "02.md",
         ]
-        assert "Review     generating" in captured.err
+        assert "Review     starting" in captured.err
         assert "Collected" not in captured.err
 
     def test_keeps_written_summaries_when_the_year_review_fails(
@@ -377,7 +377,7 @@ class TestMain:
         assert captured.out == "# 2026 year review\n\nreview of 2026\n"
         assert "summary of January" not in captured.out
         assert "hello" not in captured.out
-        assert "Review     generating" in captured.err
+        assert "Review     starting" in captured.err
         assert "January    generated" in captured.err
         assert "Collected 1 daily note for 2026" in captured.err
 
@@ -696,14 +696,14 @@ class TestMain:
         assert [call["month"] for call in fake.calls] == ["January", "March"]
         assert len(reviewer.calls) == 2
         assert reviewer.calls[1] == reviewer.calls[0]
-        assert "January    generating" in first.err
-        assert "March      generating" in first.err
+        assert "January    starting" in first.err
+        assert "March      starting" in first.err
         second = capsys.readouterr()
         assert "January    stored" in second.err
         assert "March      stored" in second.err
-        assert "January    generating" not in second.err
-        assert "March      generating" not in second.err
-        assert "Review     generating" in second.err
+        assert "January    starting" not in second.err
+        assert "March      starting" not in second.err
+        assert "Review     starting" in second.err
         assert "summary of January" not in first.out
         assert "summary of January" not in second.out
         assert second.out == first.out
