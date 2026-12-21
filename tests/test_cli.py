@@ -625,10 +625,12 @@ class TestMain:
     def test_missing_folder(
         self, fs: FakeFilesystem, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        code = main(["2026", "/notes/missing"])
+        folder = Path("/notes/missing")
+
+        code = main(["2026", str(folder)])
 
         assert code == 2
-        assert "folder not found: /notes/missing" in capsys.readouterr().err
+        assert f"folder not found: {folder}" in capsys.readouterr().err
 
     def test_rejects_file_as_folder(
         self, fs: FakeFilesystem, capsys: pytest.CaptureFixture[str]
