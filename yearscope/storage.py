@@ -1,4 +1,4 @@
-"""Persistent monthly summaries for identical review inputs."""
+"""Persistent monthly summaries for one model, language, and prompts."""
 
 import hashlib
 import json
@@ -11,7 +11,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import BinaryIO, Protocol, TextIO
+from typing import Protocol, TextIO
 
 
 class _Hash(Protocol):
@@ -33,11 +33,10 @@ def default_data_dir() -> Path:
 _MODEL_SLUG_LIMIT = 48
 _LANGUAGE_SLUG_LIMIT = 24
 _SHORT_DIGEST_LENGTH = 12
+_MONTH_FILE = re.compile(r"(?:0[1-9]|1[0-2])\.md")
 
 
 def summary_run_id(
-    folder: Path,
-    names: list[str],
     model: str,
     *,
     year: int,
@@ -45,30 +44,22 @@ def summary_run_id(
     month_prompt: str,
     year_prompt: str,
 ) -> str:
-    """Return a readable directory name for one set of review inputs.
+    """Return a readable directory name for one model, language, and prompts.
 
     The name is the year, a slug of the model, a slug of the language, and a
-    short digest of the note names and contents, both rendered prompts, and
-    the model name.
+    short digest of the model name and both rendered prompts. Note contents
+    are not included.
     """
     return _directory_name(
         year,
         model,
         language,
-        _content_digest(
-            folder,
-            names,
-            model,
-            month_prompt=month_prompt,
-            year_prompt=year_prompt,
-        ),
+        _prompt_digest(model, month_prompt=month_prompt, year_prompt=year_prompt),
     )
 
 
 def locate_run_store(
     root: Path,
-    folder: Path,
-    names: list[str],
     model: str,
     *,
     year: int,
@@ -76,19 +67,14 @@ def locate_run_store(
     month_prompt: str,
     year_prompt: str,
 ) -> tuple[Path, str]:
-    """Return the directory for these inputs and its content digest.
+    """Return the directory for this model and prompts, and its digest.
 
-    The directory name uses a short digest. A directory already labeled with
-    a different digest is left alone, and the full digest is used as the
-    suffix instead. An unlabeled directory is reused.
+    The directory name uses a short digest of the model and rendered prompts,
+    not the notes. A directory already labeled with a different digest is left
+    alone, and the full digest is used as the suffix instead. An unlabeled
+    directory is reused.
     """
-    digest = _content_digest(
-        folder,
-        names,
-        model,
-        month_prompt=month_prompt,
-        year_prompt=year_prompt,
-    )
+    digest = _prompt_digest(model, month_prompt=month_prompt, year_prompt=year_prompt)
     path = root / _directory_name(year, model, language, digest)
     labeled = _read_label_digest(path)
     if labeled is not None and labeled != digest:
@@ -96,9 +82,7 @@ def locate_run_store(
         labeled = _read_label_digest(path)
         if labeled is not None and labeled != digest:
             meta = path / "meta.json"
-            raise ValueError(
-                f"stored run label does not match its directory: {meta}"
-            )
+            raise ValueError(f"stored run label does not match its directory: {meta}")
     return path, digest
 
 
@@ -134,29 +118,25 @@ def write_run_label(
     temporary.replace(path / "meta.json")
 
 
-def _content_digest(
-    folder: Path,
-    names: list[str],
+def _prompt_digest(
     model: str,
     *,
     month_prompt: str,
     year_prompt: str,
 ) -> str:
-    """Hash note contents, both rendered prompts, and the model name."""
+    """Hash the model name and both rendered prompts."""
     digest = hashlib.sha256()
     _update_digest(digest, model.encode("utf-8"))
     _update_digest(digest, month_prompt.encode("utf-8"))
     _update_digest(digest, year_prompt.encode("utf-8"))
-
-    for name in sorted(names):
-        name_bytes = name.encode("utf-8")
-        note_digest = hashlib.sha256()
-        with (folder / name).open("rb") as note_file:
-            _hash_file(note_file, note_digest)
-        _update_digest(digest, name_bytes)
-        _update_digest(digest, note_digest.digest())
-
     return digest.hexdigest()
+
+
+def _run_prefix(year: int, model: str, language: str) -> str:
+    """Return ``{year}__{model}__{language}__``."""
+    model_slug = _slug(model, _MODEL_SLUG_LIMIT) or "no-model"
+    language_slug = _slug(language, _LANGUAGE_SLUG_LIMIT) or "no-language"
+    return f"{year}__{model_slug}__{language_slug}__"
 
 
 def _directory_name(
@@ -168,10 +148,8 @@ def _directory_name(
     full: bool = False,
 ) -> str:
     """Return ``{year}__{model}__{language}__{digest}``."""
-    model_slug = _slug(model, _MODEL_SLUG_LIMIT) or "no-model"
-    language_slug = _slug(language, _LANGUAGE_SLUG_LIMIT) or "no-language"
     suffix = digest if full else digest[:_SHORT_DIGEST_LENGTH]
-    return f"{year}__{model_slug}__{language_slug}__{suffix}"
+    return f"{_run_prefix(year, model, language)}{suffix}"
 
 
 def _slug(value: str, limit: int) -> str:
@@ -207,11 +185,6 @@ def _update_digest(digest: _Hash, value: bytes) -> None:
     digest.update(value)
 
 
-def _hash_file(file: BinaryIO, digest: _Hash) -> None:
-    while chunk := file.read(64 * 1024):
-        digest.update(chunk)
-
-
 def clear_run_store(root: Path) -> None:
     """Remove a single run's stored summaries, if present."""
     if root.is_symlink() or not root.is_dir():
@@ -219,6 +192,112 @@ def clear_run_store(root: Path) -> None:
             root.unlink()
         return
     shutil.rmtree(root)
+
+
+def adopt_legacy_summaries(
+    root: Path,
+    destination: Path,
+    *,
+    year: int,
+    model: str,
+    language: str,
+) -> None:
+    """Move stored months from older note-checksum folders into ``destination``.
+
+    Those folders were named with a checksum of the notes. Notes are not part
+    of the cache identity, so the files still belong to this configuration.
+    The destination wins when it already has a month. Other copies are removed.
+    """
+    sources = _legacy_sources(
+        root, destination, year=year, model=model, language=language
+    )
+    if not sources:
+        return
+    best = max(
+        sources,
+        key=lambda path: (len(_month_files(path)), path.stat().st_mtime),
+    )
+    destination.mkdir(parents=True, exist_ok=True)
+    for source in sources:
+        for month_file in _month_files(source):
+            target = destination / month_file.name
+            if source == best and not target.exists():
+                month_file.replace(target)
+            else:
+                month_file.unlink()
+        _remove_if_only_label(source)
+
+
+def discard_configuration(
+    root: Path,
+    destination: Path,
+    *,
+    year: int,
+    model: str,
+    language: str,
+) -> None:
+    """Remove every stored run for this year, model, and language."""
+    clear_run_store(destination)
+    for source in _legacy_sources(
+        root, destination, year=year, model=model, language=language, months_only=False
+    ):
+        clear_run_store(source)
+
+
+def _legacy_sources(
+    root: Path,
+    destination: Path,
+    *,
+    year: int,
+    model: str,
+    language: str,
+    months_only: bool = True,
+) -> list[Path]:
+    """Return older folders for this configuration, ignoring symlinks."""
+    if root.is_symlink() or not root.is_dir():
+        return []
+    prefix = _run_prefix(year, model, language)
+    found: list[Path] = []
+    for child in root.iterdir():
+        if child == destination or child.is_symlink() or not child.is_dir():
+            continue
+        if not child.name.startswith(prefix):
+            continue
+        if not _matches_configuration(child, model, language):
+            continue
+        if months_only and not _month_files(child):
+            continue
+        found.append(child)
+    return found
+
+
+def _month_files(path: Path) -> list[Path]:
+    """Return stored month summaries directly inside ``path``."""
+    return sorted(
+        child
+        for child in path.iterdir()
+        if not child.is_symlink()
+        and child.is_file()
+        and _MONTH_FILE.fullmatch(child.name)
+    )
+
+
+def _matches_configuration(path: Path, model: str, language: str) -> bool:
+    """Return whether a run label records this model and language."""
+    try:
+        loaded = json.loads((path / "meta.json").read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return False
+    if not isinstance(loaded, dict):
+        return False
+    return loaded.get("model") == model and loaded.get("language") == language
+
+
+def _remove_if_only_label(path: Path) -> None:
+    """Delete a legacy folder once its month files have been moved."""
+    names = {child.name for child in path.iterdir()}
+    if names <= {"meta.json"}:
+        clear_run_store(path)
 
 
 class SummaryDraft:
@@ -272,7 +351,7 @@ class SummaryDraft:
 
 @dataclass(frozen=True)
 class MonthlySummaryStore:
-    """Monthly summaries belonging to one set of review inputs."""
+    """Monthly summaries belonging to one model, language, and prompts."""
 
     root: Path
 

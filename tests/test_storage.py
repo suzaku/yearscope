@@ -7,8 +7,10 @@ from pyfakefs.fake_filesystem import FakeFilesystem
 
 from yearscope.storage import (
     MonthlySummaryStore,
+    adopt_legacy_summaries,
     clear_run_store,
     default_data_dir,
+    discard_configuration,
     locate_run_store,
     summary_run_id,
     write_run_label,
@@ -16,7 +18,6 @@ from yearscope.storage import (
 
 
 def _summary_run_id(
-    names: list[str],
     model: str,
     *,
     year: int = 2026,
@@ -25,8 +26,6 @@ def _summary_run_id(
     year_prompt: str = "year prompt",
 ) -> str:
     return summary_run_id(
-        Path("/notes"),
-        names,
         model,
         year=year,
         language=language,
@@ -36,8 +35,7 @@ def _summary_run_id(
 
 
 def _locate_run_store(
-    names: list[str],
-    model: str,
+    model: str = "model-a",
     *,
     year: int = 2026,
     language: str = "English",
@@ -46,13 +44,19 @@ def _locate_run_store(
 ) -> tuple[Path, str]:
     return locate_run_store(
         Path("/yearscope"),
-        Path("/notes"),
-        names,
         model,
         year=year,
         language=language,
         month_prompt=month_prompt,
         year_prompt=year_prompt,
+    )
+
+
+def _legacy_label(path: Path, model: str, language: str = "English") -> None:
+    path.mkdir(parents=True, exist_ok=True)
+    (path / "meta.json").write_text(
+        json.dumps({"model": model, "language": language}),
+        encoding="utf-8",
     )
 
 
@@ -86,28 +90,13 @@ class TestDefaultDataDir:
 
 
 class TestSummaryRunId:
-    def test_changes_when_note_contents_change(self, fs: FakeFilesystem) -> None:
-        fs.create_file("/notes/2026-01-03.md", contents="first", encoding="utf-8")
-        first = _summary_run_id(["2026-01-03.md"], "model-a")
-        Path("/notes/2026-01-03.md").write_text("changed", encoding="utf-8")
+    def test_changes_when_model_changes(self) -> None:
+        assert _summary_run_id("model-a") != _summary_run_id("model-b")
 
-        assert _summary_run_id(["2026-01-03.md"], "model-a") != first
-
-    def test_changes_when_model_changes(self, fs: FakeFilesystem) -> None:
-        fs.create_file("/notes/2026-01-03.md", contents="same", encoding="utf-8")
-
-        assert _summary_run_id(["2026-01-03.md"], "model-a") != _summary_run_id(
-            ["2026-01-03.md"], "model-b"
-        )
-
-    def test_changes_when_either_prompt_changes(self, fs: FakeFilesystem) -> None:
-        fs.create_file("/notes/2026-01-03.md", contents="same", encoding="utf-8")
-        original = _summary_run_id(["2026-01-03.md"], "model")
-        changed_month = _summary_run_id(
-            ["2026-01-03.md"], "model", month_prompt="changed"
-        )
+    def test_changes_when_either_prompt_changes(self) -> None:
+        original = _summary_run_id("model")
+        changed_month = _summary_run_id("model", month_prompt="changed")
         changed_year = _summary_run_id(
-            ["2026-01-03.md"],
             "model",
             month_prompt="changed",
             year_prompt="changed",
@@ -116,21 +105,8 @@ class TestSummaryRunId:
         assert changed_month != original
         assert changed_year != changed_month
 
-    def test_is_independent_of_note_order(self, fs: FakeFilesystem) -> None:
-        fs.create_file("/notes/2026-01-03.md", contents="one", encoding="utf-8")
-        fs.create_file("/notes/2026-02-03.md", contents="two", encoding="utf-8")
-
-        assert _summary_run_id(
-            ["2026-01-03.md", "2026-02-03.md"], "model"
-        ) == _summary_run_id(["2026-02-03.md", "2026-01-03.md"], "model")
-
-    def test_includes_the_year_model_language_and_a_short_digest(
-        self, fs: FakeFilesystem
-    ) -> None:
-        fs.create_file("/notes/2026-01-03.md", contents="same", encoding="utf-8")
-
+    def test_includes_the_year_model_language_and_a_short_digest(self) -> None:
         year, model, language, suffix = _summary_run_id(
-            ["2026-01-03.md"],
             "ollama/qwen4:35b-a3b",
             language="zh-CN",
         ).split("__")
@@ -140,44 +116,23 @@ class TestSummaryRunId:
         assert language == "zh-CN"
         assert re.fullmatch(r"[0-9a-f]{12}", suffix)
 
-    def test_changes_when_the_year_changes(self, fs: FakeFilesystem) -> None:
-        fs.create_file("/notes/2026-01-03.md", contents="same", encoding="utf-8")
-
-        assert _summary_run_id(
-            ["2026-01-03.md"], "model", year=2026
-        ) != _summary_run_id(["2026-01-03.md"], "model", year=2025)
-
-    def test_keeps_letters_from_other_scripts(self, fs: FakeFilesystem) -> None:
-        fs.create_file("/notes/2026-01-03.md", contents="same", encoding="utf-8")
-
-        assert (
-            _summary_run_id(
-                ["2026-01-03.md"], "model", language="日本語"
-            ).split("__")[2]
-            == "日本語"
+    def test_changes_when_the_year_changes(self) -> None:
+        assert _summary_run_id("model", year=2026) != _summary_run_id(
+            "model", year=2025
         )
 
-    def test_uses_no_model_when_the_model_is_empty(self, fs: FakeFilesystem) -> None:
-        fs.create_file("/notes/2026-01-03.md", contents="same", encoding="utf-8")
+    def test_keeps_letters_from_other_scripts(self) -> None:
+        assert _summary_run_id("model", language="日本語").split("__")[2] == "日本語"
 
-        assert _summary_run_id(["2026-01-03.md"], "").split("__")[1] == "no-model"
+    def test_uses_no_model_when_the_model_is_empty(self) -> None:
+        assert _summary_run_id("").split("__")[1] == "no-model"
 
-    def test_uses_no_language_when_the_language_slug_is_empty(
-        self, fs: FakeFilesystem
-    ) -> None:
-        fs.create_file("/notes/2026-01-03.md", contents="same", encoding="utf-8")
+    def test_uses_no_language_when_the_language_slug_is_empty(self) -> None:
+        assert _summary_run_id("model", language="///").split("__")[2] == "no-language"
 
-        assert (
-            _summary_run_id(["2026-01-03.md"], "model", language="///").split("__")[2]
-            == "no-language"
-        )
-
-    def test_caps_the_model_slug_without_dropping_it_from_the_digest(
-        self, fs: FakeFilesystem
-    ) -> None:
-        fs.create_file("/notes/2026-01-03.md", contents="same", encoding="utf-8")
-        longer = _summary_run_id(["2026-01-03.md"], "m" * 48 + "a")
-        other = _summary_run_id(["2026-01-03.md"], "m" * 48 + "b")
+    def test_caps_the_model_slug_without_dropping_it_from_the_digest(self) -> None:
+        longer = _summary_run_id("m" * 48 + "a")
+        other = _summary_run_id("m" * 48 + "b")
 
         assert longer.split("__")[1] == "m" * 48
         assert longer.split("__")[1] == other.split("__")[1]
@@ -186,21 +141,16 @@ class TestSummaryRunId:
 
 class TestLocateRunStore:
     def test_uses_the_short_name_when_unlabeled(self, fs: FakeFilesystem) -> None:
-        fs.create_file("/notes/2026-01-03.md", contents="same", encoding="utf-8")
+        path, digest = _locate_run_store()
 
-        path, digest = _locate_run_store(["2026-01-03.md"], "model-a")
-
-        assert path == Path("/yearscope") / _summary_run_id(
-            ["2026-01-03.md"], "model-a"
-        )
+        assert path == Path("/yearscope") / _summary_run_id("model-a")
         assert path.name.endswith(digest[:12])
         assert not path.exists()
 
     def test_reuses_a_directory_labeled_with_the_same_digest(
         self, fs: FakeFilesystem
     ) -> None:
-        fs.create_file("/notes/2026-01-03.md", contents="same", encoding="utf-8")
-        path, digest = _locate_run_store(["2026-01-03.md"], "model-a")
+        path, digest = _locate_run_store()
         write_run_label(
             path,
             model="model-a",
@@ -210,7 +160,7 @@ class TestLocateRunStore:
             digest=digest,
         )
 
-        again, again_digest = _locate_run_store(["2026-01-03.md"], "model-a")
+        again, again_digest = _locate_run_store()
 
         assert again == path
         assert again_digest == digest
@@ -218,8 +168,7 @@ class TestLocateRunStore:
     def test_uses_the_full_digest_when_the_label_differs(
         self, fs: FakeFilesystem
     ) -> None:
-        fs.create_file("/notes/2026-01-03.md", contents="same", encoding="utf-8")
-        path, digest = _locate_run_store(["2026-01-03.md"], "model-a")
+        path, digest = _locate_run_store()
         write_run_label(
             path,
             model="other",
@@ -229,7 +178,7 @@ class TestLocateRunStore:
             digest="0" * 64,
         )
 
-        other, other_digest = _locate_run_store(["2026-01-03.md"], "model-a")
+        other, other_digest = _locate_run_store()
 
         assert other != path
         assert other.name == f"{path.name.rsplit('__', 1)[0]}__{digest}"
@@ -237,26 +186,23 @@ class TestLocateRunStore:
         assert (path / "meta.json").is_file()
 
     def test_rejects_a_label_that_is_not_json(self, fs: FakeFilesystem) -> None:
-        fs.create_file("/notes/2026-01-03.md", contents="same", encoding="utf-8")
-        path, _digest = _locate_run_store(["2026-01-03.md"], "model-a")
+        path, _digest = _locate_run_store()
         fs.create_file(path / "meta.json", contents="{", encoding="utf-8")
 
         with pytest.raises(ValueError, match="not valid JSON"):
-            _locate_run_store(["2026-01-03.md"], "model-a")
+            _locate_run_store()
 
     def test_rejects_a_label_without_a_digest(self, fs: FakeFilesystem) -> None:
-        fs.create_file("/notes/2026-01-03.md", contents="same", encoding="utf-8")
-        path, _digest = _locate_run_store(["2026-01-03.md"], "model-a")
+        path, _digest = _locate_run_store()
         fs.create_file(path / "meta.json", contents="{}", encoding="utf-8")
 
         with pytest.raises(ValueError, match="missing a digest"):
-            _locate_run_store(["2026-01-03.md"], "model-a")
+            _locate_run_store()
 
     def test_rejects_a_full_digest_directory_labeled_for_something_else(
         self, fs: FakeFilesystem
     ) -> None:
-        fs.create_file("/notes/2026-01-03.md", contents="same", encoding="utf-8")
-        path, digest = _locate_run_store(["2026-01-03.md"], "model-a")
+        path, digest = _locate_run_store()
         write_run_label(
             path,
             model="other",
@@ -276,7 +222,7 @@ class TestLocateRunStore:
         )
 
         with pytest.raises(ValueError, match="does not match its directory"):
-            _locate_run_store(["2026-01-03.md"], "model-a")
+            _locate_run_store()
 
 
 class TestWriteRunLabel:
@@ -303,9 +249,7 @@ class TestWriteRunLabel:
             "digest": digest,
             "updated": loaded["updated"],
         }
-        assert re.fullmatch(
-            r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", loaded["updated"]
-        )
+        assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", loaded["updated"])
         assert "日本語" in text
         assert text.endswith("\n")
         assert not (path / "meta.json.tmp").exists()
@@ -418,6 +362,146 @@ class TestMonthlySummaryStore:
 
         assert store.get(1) is None
         assert not Path("/yearscope/run-id/01.md.tmp").exists()
+
+
+class TestAdoptLegacySummaries:
+    def test_moves_months_from_an_older_note_checksum_folder(
+        self, fs: FakeFilesystem
+    ) -> None:
+        legacy = Path("/yearscope/2026__model-a__English__0123456789ab")
+        _legacy_label(legacy, "model-a")
+        fs.create_file(legacy / "01.md", contents="kept\n", encoding="utf-8")
+        destination = Path("/yearscope/2026__model-a__English__cccccccccccccccc")
+
+        adopt_legacy_summaries(
+            Path("/yearscope"),
+            destination,
+            year=2026,
+            model="model-a",
+            language="English",
+        )
+
+        assert (destination / "01.md").read_text(encoding="utf-8") == "kept\n"
+        assert not legacy.exists()
+
+    def test_prefers_the_folder_with_more_months(self, fs: FakeFilesystem) -> None:
+        smaller = Path("/yearscope/2026__model-a__English__aaaaaaaaaaaa")
+        larger = Path("/yearscope/2026__model-a__English__bbbbbbbbbbbb")
+        _legacy_label(smaller, "model-a")
+        _legacy_label(larger, "model-a")
+        fs.create_file(smaller / "01.md", contents="old\n", encoding="utf-8")
+        fs.create_file(larger / "01.md", contents="new\n", encoding="utf-8")
+        fs.create_file(larger / "02.md", contents="feb\n", encoding="utf-8")
+        destination = Path("/yearscope/2026__model-a__English__cccccccccccccccc")
+
+        adopt_legacy_summaries(
+            Path("/yearscope"),
+            destination,
+            year=2026,
+            model="model-a",
+            language="English",
+        )
+
+        assert (destination / "01.md").read_text(encoding="utf-8") == "new\n"
+        assert (destination / "02.md").read_text(encoding="utf-8") == "feb\n"
+        assert not smaller.exists()
+        assert not larger.exists()
+
+    def test_keeps_a_month_already_in_the_destination(self, fs: FakeFilesystem) -> None:
+        legacy = Path("/yearscope/2026__model-a__English__0123456789ab")
+        _legacy_label(legacy, "model-a")
+        fs.create_file(legacy / "01.md", contents="old\n", encoding="utf-8")
+        destination = Path("/yearscope/2026__model-a__English__cccccccccccccccc")
+        fs.create_file(destination / "01.md", contents="current\n", encoding="utf-8")
+
+        adopt_legacy_summaries(
+            Path("/yearscope"),
+            destination,
+            year=2026,
+            model="model-a",
+            language="English",
+        )
+
+        assert (destination / "01.md").read_text(encoding="utf-8") == "current\n"
+        assert not legacy.exists()
+
+    def test_ignores_a_different_model(self, fs: FakeFilesystem) -> None:
+        legacy = Path("/yearscope/2026__model-a__English__0123456789ab")
+        _legacy_label(legacy, "other")
+        fs.create_file(legacy / "01.md", contents="other\n", encoding="utf-8")
+        destination = Path("/yearscope/2026__model-a__English__cccccccccccccccc")
+
+        adopt_legacy_summaries(
+            Path("/yearscope"),
+            destination,
+            year=2026,
+            model="model-a",
+            language="English",
+        )
+
+        assert not destination.exists()
+        assert (legacy / "01.md").is_file()
+
+    def test_ignores_an_empty_folder(self, fs: FakeFilesystem) -> None:
+        legacy = Path("/yearscope/2026__model-a__English__0123456789ab")
+        _legacy_label(legacy, "model-a")
+        destination = Path("/yearscope/2026__model-a__English__cccccccccccccccc")
+
+        adopt_legacy_summaries(
+            Path("/yearscope"),
+            destination,
+            year=2026,
+            model="model-a",
+            language="English",
+        )
+
+        assert not destination.exists()
+        assert legacy.is_dir()
+
+
+class TestDiscardConfiguration:
+    def test_removes_every_folder_for_the_configuration(
+        self, fs: FakeFilesystem
+    ) -> None:
+        labeled = Path("/yearscope/2026__model-a__English__aaaaaaaaaaaa")
+        empty = Path("/yearscope/2026__model-a__English__bbbbbbbbbbbb")
+        other = Path("/yearscope/2026__other__English__cccccccccccc")
+        _legacy_label(labeled, "model-a")
+        _legacy_label(empty, "model-a")
+        _legacy_label(other, "other")
+        fs.create_file(labeled / "01.md", contents="a\n", encoding="utf-8")
+        fs.create_file(other / "01.md", contents="keep\n", encoding="utf-8")
+        destination = Path("/yearscope/2026__model-a__English__dddddddddddd")
+
+        discard_configuration(
+            Path("/yearscope"),
+            destination,
+            year=2026,
+            model="model-a",
+            language="English",
+        )
+
+        assert not labeled.exists()
+        assert not empty.exists()
+        assert (other / "01.md").read_text(encoding="utf-8") == "keep\n"
+
+    def test_does_not_remove_a_different_model_with_the_same_slug(
+        self, fs: FakeFilesystem
+    ) -> None:
+        slug = "m" * 48
+        kept = Path(f"/yearscope/2026__{slug}__English__aaaaaaaaaaaa")
+        _legacy_label(kept, "m" * 48 + "b")
+        fs.create_file(kept / "01.md", contents="keep\n", encoding="utf-8")
+
+        discard_configuration(
+            Path("/yearscope"),
+            Path(f"/yearscope/2026__{slug}__English__bbbbbbbbbbbb"),
+            year=2026,
+            model="m" * 48 + "a",
+            language="English",
+        )
+
+        assert (kept / "01.md").read_text(encoding="utf-8") == "keep\n"
 
 
 class TestClearRunStore:

@@ -22,8 +22,9 @@ from yearscope.review import complete_year_review, render_year_review, review_ye
 from yearscope.storage import (
     MonthlySummaryStore,
     SummaryDraft,
-    clear_run_store,
+    adopt_legacy_summaries,
     default_data_dir,
+    discard_configuration,
     locate_run_store,
     write_run_label,
 )
@@ -53,11 +54,11 @@ _PATH = click.Path(path_type=Path, readable=False)
         "Monthly summaries "
         "are stored under ~/.yearscope (or "
         "the platform's local data directory) in a folder named with the year, "
-        "the model, the output language, and a short checksum of the notes "
-        "and prompts. The output language comes from "
+        "the model, the output language, and a short checksum of the prompts. "
+        "The output language comes from "
         "--language, then the locale, then English, and is part of those prompts. "
-        "Matching existing summaries are reused; "
-        "pass --fresh to start that run from scratch. When every month is "
+        "Notes are not part of the cache. Stored months are reused on later runs. "
+        "Pass --fresh to regenerate them. When every month is "
         "summarized, those "
         "summaries are turned into a year review."
     ),
@@ -155,10 +156,9 @@ def cli(
             MONTH_SUMMARY_SYSTEM_PROMPT, output_language
         )
         year_prompt = render_system_prompt(YEAR_REVIEW_SYSTEM_PROMPT, output_language)
+        data_dir = default_data_dir()
         run_store, digest = locate_run_store(
-            default_data_dir(),
-            folder,
-            names,
+            data_dir,
             model_name,
             year=year,
             language=output_language,
@@ -166,11 +166,25 @@ def cli(
             year_prompt=year_prompt,
         )
         if fresh:
-            clear_run_store(run_store)
+            discard_configuration(
+                data_dir,
+                run_store,
+                year=year,
+                model=model_name,
+                language=output_language,
+            )
             print(
                 f"Starting fresh monthly summaries ({run_store})",
                 file=sys.stderr,
                 flush=True,
+            )
+        else:
+            adopt_legacy_summaries(
+                data_dir,
+                run_store,
+                year=year,
+                model=model_name,
+                language=output_language,
             )
         write_run_label(
             run_store,
@@ -404,9 +418,9 @@ def _summarize_months_stream(
 ) -> tuple[int, list[MonthSummary]]:
     """Read and summarize each non-blank month, storing it before the next.
 
-    A stored month is reused only for the same notes, rendered prompts, and
-    model. The summary text is not printed. The model is still opened before
-    the first month is stored, because the year review needs it.
+    A stored month is reused. Notes are not part of the cache. The summary
+    text is not printed. The model is still opened before the first month,
+    because the year review needs it.
     """
     month_iter = load_month_notes(folder, groups)
     summaries: list[MonthSummary] = []
