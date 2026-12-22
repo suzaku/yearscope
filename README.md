@@ -1,18 +1,20 @@
 # yearscope
 
-Summarize daily notes for one year, then draft a year review.
+Generate a year review based on daily notes.
 
-Daily notes are `.md` files whose names start with a `YYYY-MM-DD` date, such as `2026-01-03.md` or `2026-01-03_Sat.md`. Text after the date is ignored. The tool reads notes directly in the given folder, groups them by month, and asks a language model for a summary of each month. Each summary is stored as soon as that month is done, so a run can be stopped after the first few months and resumed. Summaries are not printed, whether they were just generated or reused. Stderr shows a status block for each month and the year review: waiting, starting, thinking, generating, stored, or generated. Starting is shown until the stream includes reasoning or answer text. Thinking shows elapsed time only. Generating shows elapsed time and characters, and the finished line shows a token count when the model reports one. If no note has any text, it exits without writing a summary. When every month has been summarized, the same model drafts a year review from those summaries rather than the original notes. That review is the only text written to stdout, or to `-o`.
+Although I use my Obsidian daily notes when testing, there's nothing Obsidian-specific except the assumption that daily notes are files in a folder whose names start with a `YYYY-MM-DD` date.
 
-Requires Python 3.12 or newer.
+
+## Quickstart
 
 ```bash
-uvx yearscope 2026 /path/to/notes --model gpt-4o-mini
-uvx yearscope 2026 /path/to/notes --model gpt-4o-mini --language Japanese
-uvx yearscope 2026 /path/to/notes --model anthropic/claude-sonnet-5
-uvx yearscope 2026 /path/to/notes --model ollama/qwen4:35b-a3b --param temperature=0.2
-uvx yearscope 2026 /path/to/notes -o 2026-review.md
-uvx yearscope 2026 /path/to/notes --fresh
+uvx yearscope 2026 /path/to/notes --model ollama/qwen4:35b-a3b -o ~/Docoments/2026-review.md
+
+# Explicitly specify the output language
+uvx yearscope 2026 /path/to/notes --model ollama/qwen4:35b-a3b --language Chinese
+
+# Setting a lower thinking effort to speed up local model
+uvx yearscope 2026 /path/to/notes --model ollama/qwen4:35b-a3b --param thinking_effort=low
 ```
 
 `pip install yearscope` also works. In a checkout of this repository, use `uv run` instead of `uvx`.
@@ -21,7 +23,7 @@ Set `YEARSCOPE_MODEL` instead of passing `--model`. OpenAI model ids need `OPENA
 
 Pass `--param KEY=VALUE` to set chat completion parameters for the session, such as `--param temperature=0.2` or `--param reasoning_effort=low`. `YEARSCOPE_MODEL_PARAMS`, a JSON object, supplies the same parameters; `--param` overrides it.
 
-`--language` sets the language of the monthly summaries and the year review. Without it, yearscope uses the locale (`LC_ALL`, then `LC_MESSAGES`, then `LANG`) and falls back to English. An empty value is an error. The resolved language is written into both prompts before they are sent.
+`--language` sets the language of the monthly summaries and the year review. Without it, yearscope uses the locale (`LC_ALL`, then `LC_MESSAGES`, then `LANG`) and falls back to English. The resolved language is written into both prompts before they are sent.
 
 Monthly summaries are stored under `~/.yearscope` on Unix-like systems, or in the platform's local application-data directory on Windows. Each run has a folder identified by checksums of the daily note names and contents, both rendered prompts, and the model name. The rendered prompts include the output language, so a different language selects a different folder. Matching summaries are used directly on later runs; changing any of those inputs selects a different run folder. Model parameters and API endpoint are intentionally not part of the identity. Pass `--fresh` to discard the stored summaries for the current inputs and regenerate them.
 
