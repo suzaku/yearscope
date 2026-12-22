@@ -24,7 +24,8 @@ from yearscope.storage import (
     SummaryDraft,
     clear_run_store,
     default_data_dir,
-    summary_run_id,
+    locate_run_store,
+    write_run_label,
 )
 from yearscope.summarize import (
     MonthSummary,
@@ -51,8 +52,9 @@ _PATH = click.Path(path_type=Path, readable=False)
         "generated. "
         "Monthly summaries "
         "are stored under ~/.yearscope (or "
-        "the platform's local data directory) in a folder identified by the notes, "
-        "the rendered prompts, and the model name. The output language comes from "
+        "the platform's local data directory) in a folder named with the year, "
+        "the model, the output language, and a short checksum of the notes "
+        "and prompts. The output language comes from "
         "--language, then the locale, then English, and is part of those prompts. "
         "Matching existing summaries are reused; "
         "pass --fresh to start that run from scratch. When every month is "
@@ -153,10 +155,13 @@ def cli(
             MONTH_SUMMARY_SYSTEM_PROMPT, output_language
         )
         year_prompt = render_system_prompt(YEAR_REVIEW_SYSTEM_PROMPT, output_language)
-        run_store = default_data_dir() / summary_run_id(
+        run_store, digest = locate_run_store(
+            default_data_dir(),
             folder,
             names,
             model_name,
+            year=year,
+            language=output_language,
             month_prompt=month_prompt,
             year_prompt=year_prompt,
         )
@@ -167,6 +172,14 @@ def cli(
                 file=sys.stderr,
                 flush=True,
             )
+        write_run_label(
+            run_store,
+            model=model_name,
+            language=output_language,
+            folder=folder,
+            notes=len(names),
+            digest=digest,
+        )
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -418,7 +431,7 @@ def _summarize_months_stream(
             continue
 
         try:
-            stored = store.get(year, month)
+            stored = store.get(month)
         except (OSError, UnicodeError, ValueError) as exc:
             print(f"error: could not read stored summary: {exc}", file=sys.stderr)
             return 1, summaries
@@ -436,7 +449,7 @@ def _summarize_months_stream(
             else:
                 status.mark_generating(month)
                 try:
-                    with store.writing(year, month) as draft:
+                    with store.writing(month) as draft:
                         recorder.attach(draft)
                         try:
                             summary = summarize_month(

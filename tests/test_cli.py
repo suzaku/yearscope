@@ -800,6 +800,48 @@ class TestMain:
         assert [call["month"] for call in fake.calls] == ["January", "January"]
         assert Path("/yearscope/unrelated/keep.md").is_file()
         assert "Starting fresh monthly summaries" in capsys.readouterr().err
+        assert len(list(Path("/yearscope").rglob("meta.json"))) == 1
+
+    def test_names_the_run_directory_and_writes_a_label(
+        self,
+        fs: FakeFilesystem,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        fs.create_file("/notes/2026-01-03.md", contents="hello", encoding="utf-8")
+        fs.create_file("/notes/2026-02-01.md", contents="more", encoding="utf-8")
+        monkeypatch.setattr(
+            "yearscope.cli.default_data_dir", lambda: Path("/yearscope")
+        )
+        monkeypatch.setattr(
+            "yearscope.cli.complete_month_summary", _model_call(_FakeSummarizer())
+        )
+        monkeypatch.setattr(
+            "yearscope.cli.complete_year_review", _model_call(_FakeReviewer())
+        )
+
+        assert (
+            main(
+                [
+                    "2026",
+                    "/notes",
+                    "--model",
+                    "ollama/qwen4:35b-a3b",
+                    "--language",
+                    "zh-CN",
+                ]
+            )
+            == 0
+        )
+
+        runs = list(Path("/yearscope").iterdir())
+        assert len(runs) == 1
+        label = json.loads((runs[0] / "meta.json").read_text(encoding="utf-8"))
+        assert runs[0].name.startswith("2026__ollama-qwen4-35b-a3b__zh-CN__")
+        assert runs[0].name.endswith(label["digest"][:12])
+        assert label["model"] == "ollama/qwen4:35b-a3b"
+        assert label["language"] == "zh-CN"
+        assert label["folder"] == "/notes"
+        assert label["notes"] == 2
 
     def test_passes_the_requested_language_and_stores_it_separately(
         self,
@@ -828,6 +870,7 @@ class TestMain:
 
         assert main(["2026", "/notes", "--model", "m"]) == 0
         default_runs = {path.name for path in Path("/yearscope").iterdir()}
+        assert next(iter(default_runs)).startswith("2026__m__English__")
         assert len(default_runs) == 1
         assert len(systems) == 2
         assert "The required output language is: English." in systems[0]
@@ -839,6 +882,7 @@ class TestMain:
         assert main(["2026", "/notes", "--model", "m", "--language", "ja"]) == 0
         ja_runs = {path.name for path in Path("/yearscope").iterdir()} - default_runs
         assert len(ja_runs) == 1
+        assert next(iter(ja_runs)).startswith("2026__m__ja__")
         assert "The required output language is: ja." in systems[0]
         assert "The required output language is: ja." in systems[1]
 
