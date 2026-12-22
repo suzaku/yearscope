@@ -218,6 +218,49 @@ class TestLanguageModelComplete:
         assert "stream_options" not in calls[0]
         assert calls[0]["extra_body"] == {"think": False}
 
+    def test_forwards_vendor_params_through_extra_body(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+        _, calls = _patch_openai(monkeypatch, _response("done"))
+        lm = LanguageModel(
+            "ollama/qwen3:8b",
+            params={"temperature": 0.2, "thinking_effort": "low"},
+        )
+
+        assert lm.complete(system="sys", user="usr") == "done"
+        assert calls[0]["temperature"] == 0.2
+        assert "thinking_effort" not in calls[0]
+        assert calls[0]["extra_body"] == {"thinking_effort": "low"}
+
+    def test_merges_vendor_params_into_extra_body(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+        _, calls = _patch_openai(monkeypatch, _response("done"))
+        lm = LanguageModel(
+            "ollama/qwen3:8b",
+            params={
+                "thinking_effort": "low",
+                "extra_body": {"think": False, "thinking_effort": "high"},
+            },
+        )
+
+        assert lm.complete(system="sys", user="usr") == "done"
+        assert calls[0]["extra_body"] == {
+            "think": False,
+            "thinking_effort": "high",
+        }
+
+    def test_rejects_vendor_params_when_extra_body_is_not_a_mapping(self) -> None:
+        lm = LanguageModel(
+            "ollama/qwen3:8b",
+            params={"thinking_effort": "low", "extra_body": ["nope"]},
+        )
+
+        with pytest.raises(ValueError, match="extra_body must be a mapping"):
+            lm.complete(system="sys", user="usr")
+
     def test_uses_an_explicit_base_url_without_a_key(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

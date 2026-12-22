@@ -21,7 +21,7 @@ uvx yearscope 2026 /path/to/notes --model ollama/qwen4:35b-a3b --param thinking_
 
 Set `YEARSCOPE_MODEL` instead of passing `--model`. OpenAI model ids need `OPENAI_API_KEY`. An `anthropic/` id, such as `anthropic/claude-sonnet-5`, uses the Anthropic Messages API and needs `ANTHROPIC_API_KEY`. An `ollama/` id, such as `ollama/qwen4:35b-a3b`, selects a model from a local Ollama server at `http://localhost:11434/v1` and does not need an API key. `--base-url` or `YEARSCOPE_BASE_URL` overrides the endpoint; a port of `11434` is also treated as Ollama.
 
-Pass `--param KEY=VALUE` to set chat completion parameters for the session, such as `--param temperature=0.2` or `--param reasoning_effort=low`. `YEARSCOPE_MODEL_PARAMS`, a JSON object, supplies the same parameters; `--param` overrides it.
+Pass `--param KEY=VALUE` to set chat completion parameters for the session, such as `--param temperature=0.2` or `--param reasoning_effort=low`. Parameters the OpenAI SDK does not accept, such as `thinking_effort`, are still sent in the request body. `YEARSCOPE_MODEL_PARAMS`, a JSON object, supplies the same parameters; `--param` overrides it.
 
 `--language` sets the language of the monthly summaries and the year review. Without it, yearscope uses the locale (`LC_ALL`, then `LC_MESSAGES`, then `LANG`) and falls back to English. The resolved language is written into both prompts before they are sent.
 

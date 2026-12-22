@@ -92,7 +92,8 @@ _PATH = click.Path(path_type=Path, readable=False)
     metavar="KEY=VALUE",
     help=(
         "Chat completion parameter (VALUE is parsed as JSON when valid, "
-        "e.g. temperature=0.2 or reasoning_effort=low). Overrides "
+        "e.g. temperature=0.2 or thinking_effort=low). Fields the OpenAI "
+        "SDK does not accept are still sent to the model. Overrides "
         "YEARSCOPE_MODEL_PARAMS and may be repeated"
     ),
 )

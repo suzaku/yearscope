@@ -1,12 +1,15 @@
 """OpenAI-compatible and Anthropic clients for single-turn text completions."""
 
+import inspect
 import os
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from functools import cache
 from typing import Any, Protocol
 
 from anthropic import Anthropic, AnthropicError
 from openai import OpenAI, OpenAIError
+from openai.resources.chat.completions import Completions
 
 _RESERVED_PARAMS = frozenset({"model", "messages", "system", "stream"})
 _OLLAMA_PREFIX = "ollama/"
@@ -202,7 +205,7 @@ class LanguageModel:
         include_usage: bool,
     ) -> str:
         self._reset_text()
-        kwargs = dict(params)
+        kwargs = _openai_create_kwargs(params)
         kwargs["stream"] = True
         if include_usage:
             kwargs["stream_options"] = {"include_usage": True}
@@ -387,6 +390,48 @@ def _reasoning_text(delta: object) -> str:
 def _is_thinking_block(event: object) -> bool:
     block = getattr(event, "content_block", None)
     return getattr(block, "type", None) in {"thinking", "redacted_thinking"}
+
+
+@cache
+def _openai_create_params() -> frozenset[str]:
+    """Return keyword names accepted by ``chat.completions.create``."""
+    return frozenset(
+        name
+        for name, param in inspect.signature(Completions.create).parameters.items()
+        if name != "self" and param.kind is not inspect.Parameter.VAR_KEYWORD
+    )
+
+
+def _openai_create_kwargs(params: Mapping[str, Any]) -> dict[str, Any]:
+    """Copy params, sending SDK-unknown fields through ``extra_body``.
+
+    Fields such as Ollama's ``thinking_effort`` are not arguments of
+    ``chat.completions.create``. The SDK forwards them only when they are
+    placed in ``extra_body``, which is merged into the JSON request. An
+    explicit ``extra_body`` value wins when the same key is set both ways.
+    """
+    accepted = _openai_create_params()
+    kwargs: dict[str, Any] = {}
+    vendor: dict[str, Any] = {}
+    for key, value in params.items():
+        if key in accepted:
+            kwargs[key] = value
+        else:
+            vendor[key] = value
+    if not vendor:
+        return kwargs
+    existing = kwargs.get("extra_body")
+    if existing is None:
+        kwargs["extra_body"] = vendor
+        return kwargs
+    if not isinstance(existing, Mapping):
+        # Callers report ValueError, including a bad --param type.
+        names = ", ".join(sorted(vendor))
+        raise ValueError(  # noqa: TRY004
+            f"extra_body must be a mapping to include {names}"
+        )
+    kwargs["extra_body"] = {**vendor, **dict(existing)}
+    return kwargs
 
 
 def _rejects_stream_options(error: str) -> bool:
