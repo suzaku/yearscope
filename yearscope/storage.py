@@ -97,15 +97,16 @@ def write_run_label(
 ) -> None:
     """Record the model, language, notes folder, and digest for a run.
 
-    Replaces any existing label. The notes folder is not part of the cache
-    identity, so the last writer wins. Summary files in the directory are
-    left unchanged.
+    Replaces any existing label. The notes folder is stored with forward
+    slashes so a label written on Windows matches one written elsewhere. It
+    is not part of the cache identity, so the last writer wins. Summary
+    files in the directory are left unchanged.
     """
     path.mkdir(parents=True, exist_ok=True)
     payload = {
         "model": model,
         "language": language,
-        "folder": str(folder),
+        "folder": folder.as_posix(),
         "notes": notes,
         "digest": digest,
         "updated": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
